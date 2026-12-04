@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caja de voz</title>
+<style>
+  :root {
+    --fondo: #0f1720; --tarjeta: #ffffff; --texto: #10202f; --suave: #5b6b7a;
+    --acento: #1f6feb; --ok: #12805c; --ok-fondo: #e7f6ef; --alerta: #b54708; --alerta-fondo: #fff4e5;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--fondo); color: var(--texto);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 28px; color: #c9d4de; font-size: 18px;
+  }
+  header strong { color: #fff; letter-spacing: .02em; }
+  .chip { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: #233140; }
+  .chip.sim { background: #6b3f00; color: #ffd8a8; }
+  .chip.desconectado { background: #5a1d1d; color: #ffc9c9; }
+  main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 24px 24px; }
+  .tarjeta {
+    background: var(--tarjeta); border-radius: 28px; padding: 40px 48px;
+    width: min(1100px, 100%); min-height: min(78vh, 760px);
+    display: flex; align-items: center; justify-content: center; gap: 48px;
+    box-shadow: 0 30px 80px rgba(0,0,0,.35);
+  }
+  .vista { display: none; width: 100%; align-items: center; justify-content: center; gap: 56px; }
+  .vista.activa { display: flex; }
+  .columna { display: flex; flex-direction: column; gap: 14px; }
+  .etiqueta { color: var(--suave); font-size: 22px; }
+  .monto { font-size: clamp(56px, 9vw, 112px); font-weight: 800; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .cliente { font-size: clamp(26px, 3vw, 38px); font-weight: 600; }
+  .folio { font-family: ui-monospace, Consolas, monospace; font-size: 20px; color: var(--suave); }
+  .cuenta { font-size: 22px; color: var(--suave); font-variant-numeric: tabular-nums; }
+  .qr { width: min(62vh, 44vw); max-width: 560px; aspect-ratio: 1; image-rendering: pixelated; }
+  .aviso-sim { font-size: 15px; color: var(--alerta); background: var(--alerta-fondo); padding: 6px 12px; border-radius: 8px; align-self: flex-start; }
+  .icono { font-size: 140px; line-height: 1; }
+  .centro { flex-direction: column; text-align: center; gap: 18px; }
+  .pagado { background: var(--ok-fondo); border-radius: 22px; padding: 40px 56px; }
+  .pagado .titulo { color: var(--ok); font-size: clamp(48px, 7vw, 84px); font-weight: 800; }
+  .comprobante { display: grid; grid-template-columns: auto auto; gap: 8px 28px; font-size: 20px; text-align: left; margin-top: 8px; }
+  .comprobante dt { color: var(--suave); }
+  .comprobante dd { margin: 0; font-weight: 600; font-family: ui-monospace, Consolas, monospace; }
+  .titulo-grande { font-size: clamp(36px, 5vw, 60px); font-weight: 800; }
+  .sub { font-size: 24px; color: var(--suave); }
+  #sonido {
+    position: fixed; inset: 0; background: rgba(15,23,32,.86); color: #fff;
+    display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 14px;
+    font-size: 30px; cursor: pointer; z-index: 10; border: 0; width: 100%;
+  }
+  #sonido small { font-size: 18px; color: #c9d4de; }
+</style>
+</head>
+<body>
+<header>
+  <strong>🔊 Caja de voz</strong>
+  <span>
+    <span id="chip-modo" class="chip" hidden></span>
+    <span id="chip-conexion" class="chip desconectado">Conectando…</span>
+  </span>
+</header>
+
+<main>
+  <section class="tarjeta" aria-live="polite">
+    <div id="v-lista" class="vista centro activa">
+      <div class="icono">🧾</div>
+      <div class="titulo-grande">Caja lista</div>
+      <div class="sub">Esperando un cobro…</div>
+    </div>
+
+    <div id="v-qr" class="vista">
+      <img id="qr" class="qr" alt="Código QR de CoDi para pagar">
+      <div class="columna">
+        <div class="etiqueta">Escanea con tu app bancaria (CoDi)</div>
+        <div class="monto" id="qr-monto"></div>
+        <div class="cliente" id="qr-cliente"></div>
+        <div class="folio" id="qr-folio"></div>
+        <div class="cuenta" id="qr-cuenta"></div>
+        <div class="aviso-sim" id="qr-sim" hidden>QR DE PRUEBA · no se puede pagar</div>
+      </div>
+    </div>
+
+    <div id="v-push" class="vista centro">
+      <div class="icono">📲</div>
+      <div class="monto" id="push-monto"></div>
+      <div class="cliente" id="push-cliente"></div>
+      <div class="sub">Enviamos la solicitud de cobro al celular <b id="push-tel"></b>. Ábrela en tu app bancaria.</div>
+      <div class="folio" id="push-folio"></div>
+      <div class="cuenta" id="push-cuenta"></div>
+    </div>
+
+    <div id="v-pagado" class="vista centro">
+      <div class="pagado">
+        <div class="icono">✅</div>
+        <div class="titulo" id="pag-titulo">¡Pagado!</div>
+        <div class="monto" id="pag-monto"></div>
+        <dl class="comprobante">
+          <dt>Cliente</dt><dd id="pag-cliente"></dd>
+          <dt>Folio</dt><dd id="pag-folio"></dd>
+          <dt>Fecha</dt><dd id="pag-fecha"></dd>
+          <dt>Clave de rastreo</dt><dd id="pag-rastreo"></dd>
+          <dt>Transacción</dt><dd id="pag-tx"></dd>
+        </dl>
+      </div>
+    </div>
+
+    <div id="v-expirado" class="vista centro">
+      <div class="icono">⌛</div>
+      <div class="titulo-grande">Cobro expirado</div>
+      <div class="sub" id="exp-detalle"></div>
+    </div>
+  </section>
+</main>
+
+<button id="sonido" type="button">
+  Toca para activar el sonido
+  <small>Los navegadores no dejan sonar nada hasta que tocas la página una vez.</small>
+</button>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const pesos = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
+  const fecha = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "medium" });
+
+  let cobro = null;
+  let desfase = 0;           // segundos: reloj del servidor - reloj local
+  let audio = null;
+  let reintento = 1000;
+
+  // ---------- sonido ----------
+  $("sonido").addEventListener("click", () => {
+    audio = new (window.AudioContext || window.webkitAudioContext)();
+    $("sonido").remove();
+  });
+  function campanita() {
+    if (!audio) return;
+    const t0 = audio.currentTime;
+    [[880, 0], [1320, 0.16], [1760, 0.32]].forEach(([frecuencia, inicio]) => {
+      const osc = audio.createOscillator(), vol = audio.createGain();
+      osc.type = "sine"; osc.frequency.value = frecuencia;
+      vol.gain.setValueAtTime(0.0001, t0 + inicio);
+      vol.gain.exponentialRampToValueAtTime(0.35, t0 + inicio + 0.02);
+      vol.gain.exponentialRampToValueAtTime(0.0001, t0 + inicio + 0.6);
+      osc.connect(vol).connect(audio.destination);
+      osc.start(t0 + inicio); osc.stop(t0 + inicio + 0.65);
+    });
+  }
+
+  // ---------- vistas ----------
+  function mostrar(id) {
+    document.querySelectorAll(".vista").forEach((v) => v.classList.toggle("activa", v.id === id));
+  }
+  const ahora = () => Math.floor(Date.now() / 1000) + desfase;
+  function restante(c) {
+    const s = Math.max(0, c.expira_en - ahora());
+    return `Expira en ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+
+  function pintar() {
+    const c = cobro;
+    if (!c) return mostrar("v-lista");
+    let estado = c.estado;
+    if (estado === "pendiente" && ahora() >= c.expira_en) estado = "expirado";
+
+    if (estado === "pendiente" && c.canal === "qr") {
+      if ($("qr").dataset.folio !== c.folio) { $("qr").src = c.qr_url; $("qr").dataset.folio = c.folio; }
+      $("qr-monto").textContent = pesos.format(Number(c.monto));
+      $("qr-cliente").textContent = c.cliente;
+      $("qr-folio").textContent = `Folio ${c.folio}`;
+      $("qr-cuenta").textContent = restante(c);
+      return mostrar("v-qr");
+    }
+    if (estado === "pendiente" && c.canal === "push") {
+      $("push-monto").textContent = pesos.format(Number(c.monto));
+      $("push-cliente").textContent = c.cliente;
+      $("push-tel").textContent = c.telefono || "";
+      $("push-folio").textContent = `Folio ${c.folio}`;
+      $("push-cuenta").textContent = restante(c);
+      return mostrar("v-push");
+    }
+    if (estado === "pagado" || estado === "pago_incompleto") {
+      $("pag-titulo").textContent = estado === "pagado" ? "¡Pagado!" : "Pago incompleto";
+      $("pag-monto").textContent = pesos.format(Number(c.monto_pagado ?? c.monto));
+      $("pag-cliente").textContent = c.cliente;
+      $("pag-folio").textContent = c.folio;
+      $("pag-fecha").textContent = c.pagado_en ? fecha.format(new Date(c.pagado_en * 1000)) : "—";
+      $("pag-rastreo").textContent = c.clave_rastreo || "—";
+      $("pag-tx").textContent = c.transaccion || "—";
+      return mostrar("v-pagado");
+    }
+    if (estado === "expirado") {
+      $("exp-detalle").textContent = `${c.folio} · ${pesos.format(Number(c.monto))} · ${c.cliente}`;
+      return mostrar("v-expirado");
+    }
+    mostrar("v-lista");
+  }
+  setInterval(() => { if (cobro && cobro.estado === "pendiente") pintar(); }, 1000);
+
+  // ---------- WebSocket ----------
+  function conectar() {
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/pantalla`);
+    ws.onopen = () => {
+      reintento = 1000;
+      $("chip-conexion").textContent = "En línea";
+      $("chip-conexion").classList.remove("desconectado");
+    };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      desfase = m.ahora - Math.floor(Date.now() / 1000);
+      $("chip-modo").hidden = false;
+      $("chip-modo").textContent = m.modo === "real" ? "Pey: producción" : "Pey: SIMULADO";
+      $("chip-modo").classList.toggle("sim", m.modo !== "real");
+      $("qr-sim").hidden = m.modo === "real";
+      if (m.evento === "cobro_pagado") campanita();
+      cobro = m.cobro;
+      pintar();
+    };
+    ws.onclose = () => {
+      $("chip-conexion").textContent = "Reconectando…";
+      $("chip-conexion").classList.add("desconectado");
+      setTimeout(conectar, reintento);
+      reintento = Math.min(reintento * 2, 15000);
+    };
+    // ping para que proxies (Render) no corten la conexión por inactividad
+    const ping = setInterval(() => ws.readyState === 1 ? ws.send("ping") : clearInterval(ping), 25000);
+  }
+  conectar();
+})();
+</script>
+</body>
+</html>

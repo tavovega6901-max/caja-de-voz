@@ -1,0 +1,51 @@
+# Blueprint de Render: https://render.com/docs/blueprint-spec
+# Aquí NO van secretos. Los marcados con "sync: false" te los pide Render
+# en el dashboard al crear el Blueprint (solo esa primera vez).
+
+services:
+  - type: web
+    name: caja-de-voz
+    runtime: python  # la versión sale de .python-version (3.13)
+    plan: free
+    region: virginia  # la más cercana a México y a los servidores de Alexa
+    buildCommand: pip install -r requirements.txt
+    # Un solo proceso: las pantallas conectadas por WebSocket viven en memoria.
+    startCommand: uvicorn app.main:create_app --factory --host 0.0.0.0 --port $PORT
+    healthCheckPath: /salud
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: caja-de-voz-db
+          property: connectionString
+      - key: PEY_MODO
+        value: simulado
+      - key: PEY_BASE_URL
+        value: https://api.pey.mx
+      - key: PEY_MAX_PESOS
+        value: "0.01"
+      - key: COBRO_EXPIRACION_SEGUNDOS
+        value: "900"
+      - key: MONTO_MAXIMO_VOZ_PESOS
+        value: "500"
+      # Render genera un valor al azar; lo copias del dashboard para usar POST /cobros.
+      - key: CAJA_API_TOKEN
+        generateValue: true
+      # Te los pide el dashboard. Puedes dejar vacíos los de Pey mientras sigas en modo simulado.
+      - key: PEY_API_KEY
+        sync: false
+      - key: PEY_WEBHOOK_SECRET
+        sync: false
+      - key: ALEXA_SKILL_ID
+        sync: false
+      - key: ALEXA_USER_ID
+        sync: false
+      - key: ALEXA_CODIGO_HASH
+        sync: false
+
+databases:
+  - name: caja-de-voz-db
+    plan: free  # ojo: la base gratis expira 30 días después de creada
+    region: virginia
+    databaseName: caja
+    user: caja
+    ipAllowList: []  # sin acceso desde internet; solo la app por la red privada de Render

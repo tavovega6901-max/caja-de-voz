@@ -1,0 +1,8 @@
+[project]
+name = "caja-de-voz"
+version = "0.1.0"
+description = "Cobros CoDi por voz con Alexa y Pey (Hackatón México 2026)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

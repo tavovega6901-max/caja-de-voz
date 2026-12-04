@@ -1,0 +1,69 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "mi caja",
+      "intents": [
+        {
+          "name": "CobrarIntent",
+          "slots": [
+            { "name": "pesos", "type": "AMAZON.NUMBER" },
+            { "name": "centavos", "type": "AMAZON.NUMBER" },
+            { "name": "cliente", "type": "AMAZON.FirstName" }
+          ],
+          "samples": [
+            "cobra {pesos} pesos a {cliente}",
+            "cobra {pesos} pesos para {cliente}",
+            "cobrar {pesos} pesos a {cliente}",
+            "que cobre {pesos} pesos a {cliente}",
+            "que le cobre {pesos} pesos a {cliente}",
+            "cóbrale {pesos} pesos a {cliente}",
+            "haz un cobro de {pesos} pesos a {cliente}",
+            "genera un cobro de {pesos} pesos para {cliente}",
+            "cobra {pesos} pesos con {centavos} centavos a {cliente}",
+            "que cobre {pesos} pesos con {centavos} centavos a {cliente}",
+            "cóbrale {pesos} pesos con {centavos} centavos a {cliente}",
+            "cobra {pesos} pesos",
+            "que cobre {pesos} pesos",
+            "cobra {pesos} pesos con {centavos} centavos",
+            "que cobre {pesos} pesos con {centavos} centavos"
+          ]
+        },
+        {
+          "name": "CodigoIntent",
+          "slots": [
+            { "name": "codigo", "type": "AMAZON.FOUR_DIGIT_NUMBER" }
+          ],
+          "samples": [
+            "{codigo}",
+            "el código es {codigo}",
+            "mi código es {codigo}",
+            "código {codigo}",
+            "es {codigo}"
+          ]
+        },
+        {
+          "name": "EstadoIntent",
+          "slots": [
+            { "name": "cliente", "type": "AMAZON.FirstName" }
+          ],
+          "samples": [
+            "cómo va el cobro",
+            "cuál es el estado del cobro",
+            "estado del cobro",
+            "ya pagaron",
+            "ya pagó {cliente}",
+            "ya me pagó {cliente}",
+            "cómo va el cobro de {cliente}",
+            "qué pasó con el cobro de {cliente}"
+          ]
+        },
+        { "name": "AMAZON.CancelIntent", "samples": [] },
+        { "name": "AMAZON.HelpIntent", "samples": [] },
+        { "name": "AMAZON.StopIntent", "samples": [] },
+        { "name": "AMAZON.NavigateHomeIntent", "samples": [] },
+        { "name": "AMAZON.FallbackIntent", "samples": [] }
+      ],
+      "types": []
+    }
+  }
+}

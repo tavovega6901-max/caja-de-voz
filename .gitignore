@@ -1,0 +1,34 @@
+# --- Secretos: NUNCA al repo (el repo es público) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.ask/
+ask-states.json
+
+# --- Bases de datos locales (pueden traer datos de cobros) ---
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# --- Editores y sistema ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.claude/settings.local.json
