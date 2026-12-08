@@ -8,3 +8,7 @@ standardwebhooks==1.4.1
 ask-sdk-core==1.19.0
 ask-sdk-webservice-support==1.3.3
 psycopg[binary]==3.3.9
+# oscrypto 1.3.0 (PyPI) no reconoce OpenSSL 3.x.y con parche de dos dígitos (Render) y la
+# skill de Alexa no arranca. El arreglo está en el repo oficial pero no tiene versión publicada:
+# se fija al commit exacto para que nadie pueda cambiar lo que se instala.
+oscrypto @ git+https://github.com/wbond/oscrypto.git@76bfdcb7285d856c44f8d0fbafe0ecca1c6d2f8b

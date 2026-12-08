@@ -89,3 +89,10 @@ def test_si_la_skill_no_carga_la_app_sigue_viva(tmp_path, monkeypatch):
     with TestClient(app) as c:
         assert c.get("/salud").json()["ok"] is True
         assert c.post("/alexa", json=peticion(intent="EstadoIntent")).status_code == 503
+
+
+def test_oscrypto_fijado_al_commit_oficial():
+    """Sin este pin, Render instala oscrypto 1.3.0 de PyPI y /alexa no arranca (OpenSSL 3)."""
+    lineas = (RAIZ / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    pin = [l for l in lineas if l.startswith("oscrypto")]
+    assert pin == ["oscrypto @ git+https://github.com/wbond/oscrypto.git@76bfdcb7285d856c44f8d0fbafe0ecca1c6d2f8b"]
