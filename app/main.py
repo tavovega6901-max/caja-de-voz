@@ -8,17 +8,16 @@ import io
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import segno
 from ask_sdk_core.exceptions import AskSdkException
-from ask_sdk_webservice_support.verifier import AbstractVerifier
 from fastapi import Depends, FastAPI, HTTPException, Path as RutaParam, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
-from .alexa.skill import crear_manejador_alexa
 from .config import Settings
 from .db import Base, crear_fabrica_sesiones, crear_motor
 from .esquemas import CobroEntrada, CobroSalida
@@ -37,6 +36,9 @@ from .servicio import (
     ultimo_cobro_visible,
 )
 
+if TYPE_CHECKING:  # solo para el editor: importarlo de verdad carga certvalidator/oscrypto
+    from ask_sdk_webservice_support.verifier import AbstractVerifier
+
 log = logging.getLogger("caja")
 ESTATICOS = Path(__file__).parent / "static"
 PATRON_FOLIO = r"^CV-[A-Z0-9]{6}$"
@@ -45,7 +47,7 @@ PATRON_FOLIO = r"^CV-[A-Z0-9]{6}$"
 def create_app(
     settings: Settings | None = None,
     pey: PeyClient | None = None,
-    verificadores_alexa: list[AbstractVerifier] | None = None,
+    verificadores_alexa: "list[AbstractVerifier] | None" = None,
 ) -> FastAPI:
     """verificadores_alexa solo lo usan las pruebas. En producción queda en None y se
     validan firma y timestamp de Amazon. No hay variable de entorno para apagarlo."""
@@ -58,7 +60,17 @@ def create_app(
         pey=pey or crear_cliente_pey(settings),
         hub=HubPantallas(),
     )
-    manejador_alexa = crear_manejador_alexa(ctx, verificadores_alexa) if settings.alexa_configurada else None
+    manejador_alexa = None
+    if settings.alexa_configurada:
+        # Import tardío: el verificador del SDK carga certvalidator -> oscrypto, que en algunos
+        # servidores no detecta la versión de OpenSSL. Si falla, solo /alexa queda fuera (503);
+        # la pantalla, los cobros y los webhooks siguen funcionando.
+        try:
+            from .alexa.skill import crear_manejador_alexa
+
+            manejador_alexa = crear_manejador_alexa(ctx, verificadores_alexa)
+        except Exception:
+            log.exception("No se pudo cargar la skill de Alexa; /alexa responderá 503")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):

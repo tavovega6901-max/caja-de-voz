@@ -47,3 +47,45 @@ def test_render_yaml_coincide_con_la_configuracion():
 
 def test_version_de_python_fijada():
     assert (RAIZ / ".python-version").read_text().strip() == "3.13"
+
+
+def test_sin_alexa_no_se_carga_oscrypto(tmp_path):
+    """En Render, oscrypto 1.3.0 truena al detectar OpenSSL 3. Sin Alexa configurada,
+    la app no debe ni importarlo (así la pantalla y los cobros funcionan igual)."""
+    import subprocess
+    import sys
+
+    codigo = (
+        "import sys\n"
+        "from app.main import create_app\n"
+        "from app.config import Settings\n"
+        f"create_app(Settings(_env_file=None, caja_api_token='x'*20, database_url='sqlite:///{(tmp_path / 'a.db').as_posix()}'))\n"
+        "cargados = [m for m in ('certvalidator', 'oscrypto', 'ask_sdk_webservice_support.verifier') if m in sys.modules]\n"
+        "print(cargados)\n"
+        "sys.exit(1 if cargados else 0)\n"
+    )
+    r = subprocess.run([sys.executable, "-c", codigo], cwd=RAIZ, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_si_la_skill_no_carga_la_app_sigue_viva(tmp_path, monkeypatch):
+    import builtins
+
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from tests.test_alexa import _settings, peticion
+
+    importar = builtins.__import__
+
+    def import_que_falla(nombre, *args, **kwargs):
+        if nombre.endswith("alexa.skill") or (args and args[2] and "skill" in (args[2] or ()) and nombre == "alexa"):
+            raise ImportError("simula oscrypto: Error detecting the version of libcrypto")
+        return importar(nombre, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_que_falla)
+    app = create_app(_settings(tmp_path))
+    monkeypatch.setattr(builtins, "__import__", importar)
+    with TestClient(app) as c:
+        assert c.get("/salud").json()["ok"] is True
+        assert c.post("/alexa", json=peticion(intent="EstadoIntent")).status_code == 503
