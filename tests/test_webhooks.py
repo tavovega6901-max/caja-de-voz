@@ -119,3 +119,30 @@ def test_no_se_guarda_la_clabe(cliente, crear):
 def test_simulador_requiere_token(cliente, crear):
     cobro = crear()
     assert cliente.post(f"/simulador/pagar/{cobro['folio']}").status_code == 401
+
+
+def test_webhook_como_el_ejemplo_de_pey_sin_metadata(cliente, crear):
+    """Payload con la forma exacta del ejemplo de docs.pey.mx: sin metadata.
+    El cobro se debe encontrar por codiQrId (el id que Pey dio al crear el QR)."""
+    cobro = crear(monto=150)
+    evento = {
+        "amount": 150,
+        "apiKeyId": "01M3QMMR6X9CBVDY1SF3G8QBJW",
+        "codiQrId": _pey_id(cliente, cobro["folio"]),
+        "concept": "Pedido #12345",
+        "datePaid": 1790724818,
+        "numRef": "12345",
+        "transactionId": "01HXYZTXN1234567890RSTUVWX",
+        "type": "codi.qr.payment_received",
+    }
+    cuerpo = json.dumps(evento).encode()
+    momento = datetime.now(tz=timezone.utc)
+    headers = {
+        "webhook-id": "msg_ejemplo_pey",
+        "webhook-timestamp": str(int(momento.timestamp())),
+        "webhook-signature": _simulador(cliente)._webhook.sign("msg_ejemplo_pey", momento, cuerpo),
+    }
+    r = cliente.post("/webhooks/pey", content=cuerpo, headers=headers)
+    assert r.json() == {"resultado": "pagado", "folio": cobro["folio"]}
+    pagado = cliente.get(f"/cobros/{cobro['folio']}").json()
+    assert pagado["monto_pagado"] == "150.00" and pagado["transaccion"] == "01HXYZTXN1234567890RSTUVWX"
