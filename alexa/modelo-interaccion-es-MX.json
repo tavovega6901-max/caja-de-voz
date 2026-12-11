@@ -1,7 +1,7 @@
 {
   "interactionModel": {
     "languageModel": {
-      "invocationName": "mi caja",
+      "invocationName": "mi cajero",
       "intents": [
         {
           "name": "CobrarIntent",

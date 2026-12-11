@@ -1,6 +1,6 @@
 # Caja de voz
 
-"Alexa, dile a mi caja que cobre 200 pesos a Juan" → cobro CoDi con [Pey](https://docs.pey.mx) → QR grande en pantalla o notificación push al celular → comprobante cuando paga.
+"Alexa, dile a mi cajero que cobre 200 pesos a Juan" → cobro CoDi con [Pey](https://docs.pey.mx) → QR grande en pantalla o notificación push al celular → comprobante cuando paga.
 
 Proyecto para el Hackatón México 2026 (CoDi + API de Pey).
 
@@ -46,12 +46,12 @@ El token va en el header `Authorization: Bearer <CAJA_API_TOKEN>`.
 
 Conversación:
 
-> **Tú:** Alexa, dile a mi caja que cobre doscientos pesos a Juan
+> **Tú:** Alexa, dile a mi cajero que cobre doscientos pesos a Juan
 > **Alexa:** Para cobrar 200 pesos a Juan, dime tu código de confirmación.
 > **Tú:** cuatro ocho dos uno
 > **Alexa:** Listo. Cobro de 200 pesos a Juan, folio Y K R 8 V 5. El código QR ya está en la pantalla.
 
-También: "Alexa, pregúntale a mi caja si ya pagó Juan".
+También: "Alexa, pregúntale a mi cajero si ya pagó Juan".
 
 Reglas:
 - `CobrarIntent` **no cobra**: valida el monto (mayor a 0 y hasta `MONTO_MAXIMO_VOZ_PESOS`) y lo guarda pendiente en la sesión.
