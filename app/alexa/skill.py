@@ -82,6 +82,7 @@ class LimitadorCodigo:
 def leer_monto(pesos: str | None, centavos: str | None) -> Decimal | None:
     if not pesos or pesos == "?":
         return None
+    pesos = str(NUMEROS.get(pesos.strip().lower(), pesos))  # a veces Alexa manda "un" en vez de "1"
     try:
         monto = Decimal(pesos)
     except InvalidOperation:
@@ -236,6 +237,18 @@ class Cobrar(_Base):
         if monto is None or monto <= 0:
             return handler_input.response_builder.speak(f"No entendí el monto. {EJEMPLO}").ask(EJEMPLO).response
         return self.pedir_codigo(handler_input, monto, _valor(handler_input, "cliente"))
+
+
+class CobrarUnPeso(_Base):
+    """"Un peso" tiene su propio intent: AMAZON.NUMBER no siempre convierte "un" en 1."""
+
+    def can_handle(self, handler_input):
+        return is_intent_name("CobrarUnPesoIntent")(handler_input)
+
+    def handle(self, handler_input):
+        return self.si_bloqueada(handler_input) or self.pedir_codigo(
+            handler_input, Decimal("1.00"), _valor(handler_input, "cliente")
+        )
 
 
 class CobrarProducto(_Base):
@@ -409,7 +422,7 @@ def crear_manejador_alexa(ctx: Contexto, verificadores: list[AbstractVerifier] |
     sb = SkillBuilder()
     sb.skill_id = ctx.settings.alexa_skill_id  # el SDK rechaza peticiones de otra skill
     limitador = LimitadorCodigo()
-    for clase in (SesionTerminada, UsuarioAjeno, Bienvenida, Cobrar, CobrarProducto, Codigo, Estado, Ayuda, Salir, NoEntendi):
+    for clase in (SesionTerminada, UsuarioAjeno, Bienvenida, Cobrar, CobrarUnPeso, CobrarProducto, Codigo, Estado, Ayuda, Salir, NoEntendi):
         sb.add_request_handler(clase(ctx, limitador))
     sb.add_exception_handler(ErrorInesperado())
     por_defecto = verificadores is None

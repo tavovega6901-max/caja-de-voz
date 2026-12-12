@@ -113,6 +113,14 @@ def test_codigo_correcto_crea_el_cobro_y_avisa_a_la_pantalla(cliente):
     assert mensaje["cobro"]["folio"].removeprefix("CV-") in texto
 
 
+def test_un_peso(cliente):
+    """"Que le cobre un peso al cliente": por su intent propio o con "un" en el hueco del monto."""
+    for datos in (dict(intent="CobrarUnPesoIntent"), dict(intent="CobrarIntent", slots={"pesos": "un"})):
+        texto, sesion, _ = decir(cliente, **datos)
+        assert "Para cobrar 1 peso, dime tu código" in texto
+        assert sesion["pendiente"] == {"monto": "1.00", "cliente": "Cliente"}
+
+
 def test_dos_codigos_incorrectos_cancelan(cliente):
     _, sesion, _ = decir(cliente, intent="CobrarIntent", slots={"pesos": "200", "cliente": "Juan"})
     texto, sesion, fin = decir(cliente, intent="CodigoIntent", slots={"codigo": "0000"}, sesion=sesion)
@@ -288,6 +296,7 @@ def test_modelo_de_interaccion_coincide_con_el_codigo():
     assert [t["name"] for t in modelo["types"]] == ["PRODUCTO"] and modelo["types"][0]["values"]
     assert slots["CodigoIntent"] == {"codigo": "AMAZON.FOUR_DIGIT_NUMBER"}
     assert slots["EstadoIntent"] == {"cliente": "AMAZON.FirstName"}
+    assert "que le cobre un peso al cliente" in intents["CobrarUnPesoIntent"]["samples"]
     for obligatorio in ("AMAZON.CancelIntent", "AMAZON.HelpIntent", "AMAZON.StopIntent", "AMAZON.NavigateHomeIntent"):
         assert obligatorio in intents
     for intent in intents.values():

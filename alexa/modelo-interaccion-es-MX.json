@@ -25,7 +25,52 @@
             "cobra {pesos} pesos",
             "que cobre {pesos} pesos",
             "cobra {pesos} pesos con {centavos} centavos",
-            "que cobre {pesos} pesos con {centavos} centavos"
+            "que cobre {pesos} pesos con {centavos} centavos",
+            "que le cobre {pesos} pesos",
+            "cóbrale {pesos} pesos",
+            "cobra {pesos} pesos al cliente",
+            "cobra {pesos} pesos con {centavos} centavos al cliente",
+            "cobrar {pesos} pesos al cliente",
+            "cobrar {pesos} pesos con {centavos} centavos al cliente",
+            "cóbrale {pesos} pesos al cliente",
+            "cóbrale {pesos} pesos con {centavos} centavos al cliente",
+            "que cobre {pesos} pesos al cliente",
+            "que cobre {pesos} pesos con {centavos} centavos al cliente",
+            "que le cobre {pesos} pesos al cliente",
+            "que le cobre {pesos} pesos con {centavos} centavos al cliente",
+            "haz un cobro de {pesos} pesos al cliente",
+            "haz un cobro de {pesos} pesos con {centavos} centavos al cliente",
+            "que haga un cobro de {pesos} pesos al cliente",
+            "que haga un cobro de {pesos} pesos con {centavos} centavos al cliente"
+          ]
+        },
+        {
+          "name": "CobrarUnPesoIntent",
+          "slots": [
+            { "name": "cliente", "type": "AMAZON.FirstName" }
+          ],
+          "samples": [
+            "cobra un peso",
+            "cobra un peso al cliente",
+            "cobra un peso a {cliente}",
+            "cobrar un peso",
+            "cobrar un peso al cliente",
+            "cobrar un peso a {cliente}",
+            "cóbrale un peso",
+            "cóbrale un peso al cliente",
+            "cóbrale un peso a {cliente}",
+            "que cobre un peso",
+            "que cobre un peso al cliente",
+            "que cobre un peso a {cliente}",
+            "que le cobre un peso",
+            "que le cobre un peso al cliente",
+            "que le cobre un peso a {cliente}",
+            "haz un cobro de un peso",
+            "haz un cobro de un peso al cliente",
+            "haz un cobro de un peso a {cliente}",
+            "que haga un cobro de un peso",
+            "que haga un cobro de un peso al cliente",
+            "que haga un cobro de un peso a {cliente}"
           ]
         },
         {
