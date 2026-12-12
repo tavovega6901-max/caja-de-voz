@@ -153,11 +153,18 @@ class _Base(AbstractRequestHandler):
         self.ctx = ctx
         self.limitador = limitador
 
+    @property
+    def maximo(self) -> Decimal:
+        """Lo más que se puede cobrar por voz. En modo real cuenta también PEY_MAX_PESOS: así se
+        avisa antes de pedir el código y no después."""
+        s = self.ctx.settings
+        return min(s.monto_maximo_voz_pesos, s.pey_max_pesos) if self.ctx.pey.modo == "real" else s.monto_maximo_voz_pesos
+
     def pedir_codigo(self, handler_input: HandlerInput, monto: Decimal, cliente: str, concepto: str | None = None, detalle: str = ""):
         """Deja el cobro pendiente en la sesión y pide el código. Aquí todavía NO se cobra."""
         rb = handler_input.response_builder
         sesion = handler_input.attributes_manager.session_attributes
-        maximo = self.ctx.settings.monto_maximo_voz_pesos
+        maximo = self.maximo
         if monto > maximo:
             sesion.pop("pendiente", None)
             return rb.speak(
@@ -309,14 +316,14 @@ class Codigo(_Base):
             concepto = str(pendiente["concepto"])[:40] if pendiente.get("concepto") else None
         except (InvalidOperation, KeyError, TypeError):
             return rb.speak("No pude leer el cobro pendiente. Pídelo otra vez.").set_should_end_session(True).response
-        if not (0 < monto <= self.ctx.settings.monto_maximo_voz_pesos):
+        if not (0 < monto <= self.maximo):
             return rb.speak("Ese monto ya no es válido. Pide el cobro otra vez.").set_should_end_session(True).response
 
         try:
             cobro = anyio.from_thread.run(crear_cobro, self.ctx, CobroEntrada(monto=monto, cliente=cliente, concepto=concepto, canal="qr"))
         except ErrorCobro as exc:
             if exc.status_code == 422:
-                frase = "Pey no permitió el cobro porque pasa el tope de pruebas configurado."
+                frase = "No hice el cobro porque pasa el tope configurado en la caja."
             else:
                 frase = "No pude crear el cobro con Pey. Intenta de nuevo en un momento."
             return rb.speak(frase).set_should_end_session(True).response

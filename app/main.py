@@ -76,7 +76,6 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         Base.metadata.create_all(motor)
-        catalogo.cargar_inicial(ctx.sesiones)
         log.info("Caja de voz lista. Modo Pey: %s", ctx.pey.modo.upper())
         if manejador_alexa is None:
             log.info("Alexa sin configurar (faltan ALEXA_SKILL_ID, ALEXA_USER_ID o ALEXA_CODIGO_HASH): /alexa responde 503")

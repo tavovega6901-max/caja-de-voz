@@ -54,9 +54,9 @@ class EventoWebhook(Base):
 
 
 class Producto(Base):
-    """Lista de precios del negocio. Se reemplaza completa al subir un Excel o CSV."""
+    """Lista de precios que subió el negocio. Vacía = se usa la de ejemplo (datos/productos.csv)."""
 
-    __tablename__ = "productos"
+    __tablename__ = "lista_productos"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     nombre: Mapped[str] = mapped_column(String(60))

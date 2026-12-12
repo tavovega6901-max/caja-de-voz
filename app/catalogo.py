@@ -21,7 +21,7 @@ from sqlalchemy.orm import sessionmaker
 
 from .db import Producto
 
-LISTA_INICIAL = Path(__file__).parent.parent / "datos" / "productos.csv"
+LISTA_EJEMPLO = Path(__file__).parent.parent / "datos" / "productos.csv"
 MAX_BYTES = 1_000_000
 MAX_BYTES_DESCOMPRIMIDO = 20_000_000  # un .xlsx es un zip: evita archivos que se inflan al abrirlos
 MAX_PRODUCTOS = 500
@@ -167,15 +167,12 @@ def guardar_lista(sesiones: sessionmaker, renglones: list[Renglon]) -> None:
 
 
 def listar(sesiones: sessionmaker) -> list[Renglon]:
+    """La lista que subió el negocio o, si todavía no sube ninguna, la de ejemplo."""
     with sesiones() as s:
         filas = s.scalars(select(Producto).order_by(Producto.id)).all()
+    if not filas:
+        return leer_lista(LISTA_EJEMPLO.read_bytes())
     return [Renglon(f.nombre, (Decimal(f.precio_centavos) / 100).quantize(Decimal("0.01"))) for f in filas]
-
-
-def cargar_inicial(sesiones: sessionmaker) -> None:
-    """La primera vez (tabla vacía) deja la lista de ejemplo, para que la caja ya tenga qué cobrar."""
-    if not listar(sesiones):
-        guardar_lista(sesiones, leer_lista(LISTA_INICIAL.read_bytes()))
 
 
 def a_excel(renglones: list[Renglon]) -> bytes:

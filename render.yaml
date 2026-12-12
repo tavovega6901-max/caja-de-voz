@@ -17,12 +17,14 @@ services:
         fromDatabase:
           name: caja-de-voz-db
           property: connectionString
+      # Se cambian en el dashboard (sync: false evita que un deploy los regrese). Si los dejas
+      # vacíos al crear el Blueprint, bórralos: la app usa "simulado" y 0.01.
       - key: PEY_MODO
-        value: simulado
+        sync: false
       - key: PEY_BASE_URL
         value: https://api.pey.mx
       - key: PEY_MAX_PESOS
-        value: "0.01"
+        sync: false
       - key: COBRO_EXPIRACION_SEGUNDOS
         value: "900"
       - key: MONTO_MAXIMO_VOZ_PESOS

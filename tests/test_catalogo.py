@@ -4,6 +4,7 @@ import io
 from decimal import Decimal
 
 import pytest
+from ask_sdk_webservice_support.verifier import TimestampVerifier
 from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
 
@@ -12,7 +13,7 @@ from app.catalogo import ErrorLista, Renglon, buscar, leer_lista, leer_precio
 from app.main import create_app
 from app.pey.real import _concepto_bancario
 from tests.conftest import AUTH, hacer_settings
-from tests.test_alexa import CODIGO, cuantos_cobros, decir, peticion
+from tests.test_alexa import CODIGO, _settings, cuantos_cobros, decir, peticion
 from tests.test_alexa import cliente as alexa  # noqa: F401  (fixture con la skill configurada)
 
 CSV = "Producto,Precio\nTaco al pastor,18\nAgua de jamaica,25.50\n".encode()
@@ -73,7 +74,7 @@ def test_archivos_malos_se_explican(contenido, frase):
 
 
 def test_trae_lista_de_ejemplo_y_se_puede_reemplazar(cliente):
-    assert {"nombre": "Café latte", "precio": "65.00"} in cliente.get("/productos").json()
+    assert {"nombre": "Café latte", "precio": "20.00"} in cliente.get("/productos").json()
     assert "Productos y precios" in cliente.get("/catalogo").text
 
     assert cliente.put("/productos", content=CSV).status_code == 401
@@ -107,7 +108,7 @@ def test_la_lista_sobrevive_un_reinicio(tmp_path):
 
 
 def test_buscar():
-    lista = leer_lista(catalogo.LISTA_INICIAL.read_bytes())
+    lista = leer_lista(catalogo.LISTA_EJEMPLO.read_bytes())
     nombres = lambda dicho: [r.nombre for r in buscar(lista, dicho)]  # noqa: E731
     assert nombres("café latte") == nombres("cafés lattes") == nombres("latte") == nombres("cafe late") == ["Café latte"]
     assert nombres("conchas") == ["Concha"]
@@ -125,8 +126,8 @@ def producto(c, sesion=None, **slots):
 
 def test_un_cafe_latte_al_cliente(alexa):  # noqa: F811
     texto, sesion, fin = producto(alexa, cantidad="1", producto="café latte")
-    assert "Café latte, 65 pesos" in texto and "código" in texto and fin is False
-    assert sesion["pendiente"] == {"monto": "65.00", "cliente": "Cliente", "concepto": "1 x Café latte"}
+    assert "Café latte, 20 pesos" in texto and "código" in texto and fin is False
+    assert sesion["pendiente"] == {"monto": "20.00", "cliente": "Cliente", "concepto": "1 x Café latte"}
     assert cuantos_cobros(alexa) == 0  # sin código no se cobra
 
     with alexa.websocket_connect("/ws/pantalla") as ws:
@@ -134,7 +135,7 @@ def test_un_cafe_latte_al_cliente(alexa):  # noqa: F811
         texto, _, _ = decir(alexa, intent="CodigoIntent", slots={"codigo": CODIGO}, sesion=sesion)
         cobro = ws.receive_json()["cobro"]
     assert "Listo" in texto
-    assert (cobro["monto"], cobro["concepto"], cobro["cliente"]) == ("65.00", "1 x Café latte", "Cliente")
+    assert (cobro["monto"], cobro["concepto"], cobro["cliente"]) == ("20.00", "1 x Café latte", "Cliente")
 
 
 @pytest.mark.parametrize(
@@ -142,8 +143,8 @@ def test_un_cafe_latte_al_cliente(alexa):  # noqa: F811
     [
         ({"cantidad": "3", "producto": "conchas", "cliente": "Juan"}, "66.00", "3 x Concha"),
         ({"producto": "dos conchas al cliente"}, "44.00", "2 x Concha"),
-        ({"producto": "un capuchino"}, "60.00", "1 x Capuchino"),
-        ({"producto": "latte"}, "65.00", "1 x Café latte"),
+        ({"producto": "un capuchino"}, "20.00", "1 x Capuchino"),
+        ({"producto": "latte"}, "20.00", "1 x Café latte"),
     ],
 )
 def test_cantidades(alexa, slots, monto, concepto):  # noqa: F811
@@ -173,6 +174,17 @@ def test_lo_que_no_se_puede_cobrar_borra_el_pendiente(alexa, slots, frase):  # n
 def test_pesos_tomado_como_producto(alexa):  # noqa: F811
     _, sesion, _ = producto(alexa, cantidad="5", producto="pesos", cliente="Juan")
     assert sesion["pendiente"] == {"monto": "5.00", "cliente": "Juan"}
+
+
+def test_en_modo_real_el_tope_de_pey_se_avisa_antes_del_codigo(tmp_path):
+    """PEY_MAX_PESOS=100: cinco cafés (100) pasan; seis (120) se rechazan sin pedir código ni tocar Pey."""
+    ajustes = _settings(tmp_path, pey_modo="real", pey_api_key="k", pey_webhook_secret="whsec_" + "QUJD" * 8, pey_max_pesos="100")
+    with TestClient(create_app(ajustes, verificadores_alexa=[TimestampVerifier()])) as c:
+        _, sesion, _ = producto(c, cantidad="5", producto="latte")
+        assert sesion["pendiente"]["monto"] == "100.00"
+        texto, sesion, fin = producto(c, cantidad="6", producto="latte")
+        assert "hasta 100 pesos" in texto and "pendiente" not in sesion and fin is True
+        assert cuantos_cobros(c) == 0
 
 
 def test_al_abrir_alexa_aprende_la_lista_actual(alexa):  # noqa: F811

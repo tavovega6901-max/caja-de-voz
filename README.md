@@ -73,10 +73,10 @@ Configurarla:
 Cada negocio sube su lista y cobra por nombre, sin decir el precio:
 
 > **Tú:** Alexa, dile a mi cajero que cobre un café latte al cliente
-> **Alexa:** Café latte, 65 pesos. Para cobrar 65 pesos, dime tu código de confirmación.
+> **Alexa:** Café latte, 20 pesos. Para cobrar 20 pesos, dime tu código de confirmación.
 
 - En `/catalogo` se ve la lista y se sube un Excel (`.xlsx`) o CSV con dos columnas: **Producto** y **Precio**. Subirla pide el `CAJA_API_TOKEN` y reemplaza la lista completa. `/productos.xlsx` descarga la actual.
-- La lista vive en la base de datos. La primera vez se carga el ejemplo de [`datos/productos.csv`](datos/productos.csv).
+- La lista vive en la base de datos. Mientras no subas una, se usa el ejemplo de [`datos/productos.csv`](datos/productos.csv).
 - Se puede pedir cantidad ("cobra tres conchas a Juan") y no importan acentos ni plurales. Si el nombre es ambiguo ("café"), Alexa pregunta cuál. Se cobra un producto por pedido.
 - Al abrir la skill ("Alexa, abre mi cajero"), Alexa aprende los primeros 100 productos de la lista. Para que también los reconozca mejor en una sola frase, agrégalos al tipo `PRODUCTO` del modelo de voz.
 - El total debe caber en `MONTO_MAXIMO_VOZ_PESOS` y, en modo real, en `PEY_MAX_PESOS`.
