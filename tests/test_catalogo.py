@@ -1,0 +1,188 @@
+"""Lista de productos: leer el archivo, subirlo, y cobrarla por voz."""
+
+import io
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import Workbook, load_workbook
+
+from app import catalogo
+from app.catalogo import ErrorLista, Renglon, buscar, leer_lista, leer_precio
+from app.main import create_app
+from app.pey.real import _concepto_bancario
+from tests.conftest import AUTH, hacer_settings
+from tests.test_alexa import CODIGO, cuantos_cobros, decir, peticion
+from tests.test_alexa import cliente as alexa  # noqa: F401  (fixture con la skill configurada)
+
+CSV = "Producto,Precio\nTaco al pastor,18\nAgua de jamaica,25.50\n".encode()
+
+
+def excel(*filas) -> bytes:
+    libro = Workbook()
+    for fila in filas:
+        libro.active.append(fila)
+    salida = io.BytesIO()
+    libro.save(salida)
+    return salida.getvalue()
+
+
+# ---------- leer archivos ----------
+
+
+def test_lee_excel_y_csv():
+    esperado = [Renglon("Taco al pastor", Decimal("18.00")), Renglon("Agua de jamaica", Decimal("25.50"))]
+    assert leer_lista(CSV) == esperado
+    assert leer_lista(excel(["Producto", "Precio"], ["Taco al pastor", 18], ["Agua de jamaica", 25.5])) == esperado
+    # Sin encabezados, con punto y coma, con título arriba y con las columnas al revés.
+    assert leer_lista(b"Taco al pastor;18\nAgua de jamaica;25,50") == esperado
+    assert leer_lista(excel(["Mi negocio"], [], ["PRECIO", "Artículo"], ["$18.00", "Taco al pastor"], [None, None], [25.5, "Agua de jamaica"])) == esperado
+    # CSV guardado por Excel en Windows (cp1252).
+    assert leer_lista("Producto,Precio\nCafé,30".encode("cp1252"))[0].nombre == "Café"
+
+
+@pytest.mark.parametrize(
+    "valor, precio",
+    [(65, "65.00"), (65.5, "65.50"), ("$1,250.50", "1250.50"), ("65,50", "65.50"), ("1,250", "1250.00"), (45.099999999999994, "45.10"),
+     ("gratis", None), (0, None), (-5, None), ("", None), (None, None), (45.123, None), (True, None), ("1e5", None), (10**9, None)],
+)
+def test_leer_precio(valor, precio):
+    assert leer_precio(valor) == (Decimal(precio) if precio else None)
+
+
+@pytest.mark.parametrize(
+    "contenido, frase",
+    [
+        (b"", "vacío"),
+        (b"Producto,Precio\n", "No encontré productos"),
+        (b"Producto,Precio\nTaco,gratis", "Fila 2: el precio de «Taco»"),
+        (b"Producto,Precio\n,20", "Fila 2: falta el nombre"),
+        (b"Producto,Precio\n=1+1,20", "Fila 2"),
+        ("Producto,Precio\nCafé,20\ncafes,30".encode(), "se repite"),
+        (b"PK\x03\x04basura", "No pude abrir el Excel"),
+        (b"\xd0\xcf\x11\xe0viejo", ".xls"),
+        (b"\x89PNG\x00\x00", "no es una lista"),
+    ],
+)
+def test_archivos_malos_se_explican(contenido, frase):
+    with pytest.raises(ErrorLista, match=frase.replace(".", r"\.")):
+        leer_lista(contenido)
+
+
+# ---------- página y API ----------
+
+
+def test_trae_lista_de_ejemplo_y_se_puede_reemplazar(cliente):
+    assert {"nombre": "Café latte", "precio": "65.00"} in cliente.get("/productos").json()
+    assert "Productos y precios" in cliente.get("/catalogo").text
+
+    assert cliente.put("/productos", content=CSV).status_code == 401
+    r = cliente.put("/productos", content=CSV, headers=AUTH)
+    assert r.status_code == 200, r.text
+    nueva = [{"nombre": "Taco al pastor", "precio": "18.00"}, {"nombre": "Agua de jamaica", "precio": "25.50"}]
+    assert r.json() == nueva
+
+    # Un archivo malo o muy grande no borra la lista que ya estaba.
+    assert cliente.put("/productos", content=b"Producto,Precio\nTaco,x", headers=AUTH).status_code == 422
+    assert cliente.put("/productos", content=b"x" * 1_000_001, headers=AUTH).status_code == 413
+    assert cliente.get("/productos").json() == nueva
+
+
+def test_el_excel_descargado_se_puede_volver_a_subir(cliente):
+    original = cliente.get("/productos").json()
+    descargado = cliente.get("/productos.xlsx").content
+    assert load_workbook(io.BytesIO(descargado)).active["A1"].value == "Producto"
+    assert cliente.put("/productos", content=descargado, headers=AUTH).json() == original
+
+
+def test_la_lista_sobrevive_un_reinicio(tmp_path):
+    for vuelta in range(2):
+        with TestClient(create_app(hacer_settings(tmp_path))) as c:
+            if vuelta == 0:
+                c.put("/productos", content=CSV, headers=AUTH)
+            assert len(c.get("/productos").json()) == 2  # no regresa la lista de ejemplo
+
+
+# ---------- encontrar el producto ----------
+
+
+def test_buscar():
+    lista = leer_lista(catalogo.LISTA_INICIAL.read_bytes())
+    nombres = lambda dicho: [r.nombre for r in buscar(lista, dicho)]  # noqa: E731
+    assert nombres("café latte") == nombres("cafés lattes") == nombres("latte") == nombres("cafe late") == ["Café latte"]
+    assert nombres("conchas") == ["Concha"]
+    assert nombres("panqué de platano") == ["Panqué de plátano"]
+    assert nombres("café") == ["Café americano", "Café latte"]  # ambiguo: hay que preguntar
+    assert nombres("pizza") == nombres("") == nombres("un") == []
+
+
+# ---------- por voz ----------
+
+
+def producto(c, sesion=None, **slots):
+    return decir(c, intent="CobrarProductoIntent", slots=slots, sesion=sesion)
+
+
+def test_un_cafe_latte_al_cliente(alexa):  # noqa: F811
+    texto, sesion, fin = producto(alexa, cantidad="1", producto="café latte")
+    assert "Café latte, 65 pesos" in texto and "código" in texto and fin is False
+    assert sesion["pendiente"] == {"monto": "65.00", "cliente": "Cliente", "concepto": "1 x Café latte"}
+    assert cuantos_cobros(alexa) == 0  # sin código no se cobra
+
+    with alexa.websocket_connect("/ws/pantalla") as ws:
+        ws.receive_json()
+        texto, _, _ = decir(alexa, intent="CodigoIntent", slots={"codigo": CODIGO}, sesion=sesion)
+        cobro = ws.receive_json()["cobro"]
+    assert "Listo" in texto
+    assert (cobro["monto"], cobro["concepto"], cobro["cliente"]) == ("65.00", "1 x Café latte", "Cliente")
+
+
+@pytest.mark.parametrize(
+    "slots, monto, concepto",
+    [
+        ({"cantidad": "3", "producto": "conchas", "cliente": "Juan"}, "66.00", "3 x Concha"),
+        ({"producto": "dos conchas al cliente"}, "44.00", "2 x Concha"),
+        ({"producto": "un capuchino"}, "60.00", "1 x Capuchino"),
+        ({"producto": "latte"}, "65.00", "1 x Café latte"),
+    ],
+)
+def test_cantidades(alexa, slots, monto, concepto):  # noqa: F811
+    _, sesion, _ = producto(alexa, **slots)
+    assert (sesion["pendiente"]["monto"], sesion["pendiente"]["concepto"]) == (monto, concepto)
+
+
+@pytest.mark.parametrize(
+    "slots, frase",
+    [
+        ({"producto": "pizza"}, "No tengo pizza"),
+        ({"producto": "café"}, "Café americano y Café latte"),
+        ({"producto": "?"}, "No escuché el producto"),
+        ({"cantidad": "0", "producto": "concha"}, "de 1 a 50"),
+        ({"cantidad": "99", "producto": "concha"}, "de 1 a 50"),
+        ({"cantidad": "?", "producto": "pizza <b>"}, "No tengo"),
+        ({"cantidad": "10", "producto": "sándwich de pavo"}, "hasta 500 pesos"),  # 850 pasa el máximo por voz
+    ],
+)
+def test_lo_que_no_se_puede_cobrar_borra_el_pendiente(alexa, slots, frase):  # noqa: F811
+    """Si el segundo pedido no se entiende, el código no debe cobrar el primero."""
+    _, sesion, _ = producto(alexa, producto="latte")
+    texto, sesion, _ = producto(alexa, sesion=sesion, **slots)
+    assert frase in texto and "pendiente" not in sesion
+
+
+def test_pesos_tomado_como_producto(alexa):  # noqa: F811
+    _, sesion, _ = producto(alexa, cantidad="5", producto="pesos", cliente="Juan")
+    assert sesion["pendiente"] == {"monto": "5.00", "cliente": "Juan"}
+
+
+def test_al_abrir_alexa_aprende_la_lista_actual(alexa):  # noqa: F811
+    alexa.put("/productos", content=CSV, headers=AUTH)
+    directiva = alexa.post("/alexa", json=peticion(tipo="LaunchRequest")).json()["response"]["directives"][0]
+    assert directiva["type"] == "Dialog.UpdateDynamicEntities" and directiva["updateBehavior"] == "REPLACE"
+    assert directiva["types"][0]["name"] == "PRODUCTO"
+    assert [v["name"]["value"] for v in directiva["types"][0]["values"]] == ["Taco al pastor", "Agua de jamaica"]
+
+
+def test_concepto_para_el_banco():
+    assert _concepto_bancario("2 x Panqué de plátano") == "2 x Panque de platano"
+    assert len(_concepto_bancario("ñ" * 60)) == 40

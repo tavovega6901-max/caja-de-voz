@@ -284,6 +284,8 @@ def test_modelo_de_interaccion_coincide_con_el_codigo():
     intents = {i["name"]: i for i in modelo["intents"]}
     slots = {n: {s["name"]: s["type"] for s in i.get("slots", [])} for n, i in intents.items()}
     assert slots["CobrarIntent"] == {"pesos": "AMAZON.NUMBER", "centavos": "AMAZON.NUMBER", "cliente": "AMAZON.FirstName"}
+    assert slots["CobrarProductoIntent"] == {"cantidad": "AMAZON.NUMBER", "producto": "PRODUCTO", "cliente": "AMAZON.FirstName"}
+    assert [t["name"] for t in modelo["types"]] == ["PRODUCTO"] and modelo["types"][0]["values"]
     assert slots["CodigoIntent"] == {"codigo": "AMAZON.FOUR_DIGIT_NUMBER"}
     assert slots["EstadoIntent"] == {"cliente": "AMAZON.FirstName"}
     for obligatorio in ("AMAZON.CancelIntent", "AMAZON.HelpIntent", "AMAZON.StopIntent", "AMAZON.NavigateHomeIntent"):

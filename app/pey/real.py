@@ -10,6 +10,7 @@ Defensas:
 import asyncio
 import logging
 import re
+import unicodedata
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
@@ -31,6 +32,13 @@ from .base import (
 log = logging.getLogger(__name__)
 
 _PATRON_ID = re.compile(r"^[0-9A-Za-z]{1,64}$")
+
+
+def _concepto_bancario(concepto: str) -> str:
+    """Sin acentos ni símbolos raros ("1 x Café latte" -> "1 x Cafe latte"): no todas las apps
+    de banco muestran bien esos caracteres. La pantalla sí conserva el nombre original."""
+    ascii_ = unicodedata.normalize("NFKD", concepto).encode("ascii", "ignore").decode()
+    return ascii_[:LARGO_MAXIMO_CONCEPTO].strip() or "Cobro"
 
 
 class PeyClientReal(PeyClient):
@@ -112,7 +120,7 @@ class PeyClientReal(PeyClient):
             "/codi/qr",
             {
                 "amount": pesos_a_pey(monto),
-                "concept": concepto[:LARGO_MAXIMO_CONCEPTO],
+                "concept": _concepto_bancario(concepto),
                 "expiration": expiracion_s,
                 "numRef": num_ref,
                 "generateImage": False,  # el QR lo dibujamos nosotros desde qrString
@@ -128,7 +136,7 @@ class PeyClientReal(PeyClient):
             {
                 "amount": pesos_a_pey(monto),
                 "phoneNumber": telefono,
-                "concept": concepto[:LARGO_MAXIMO_CONCEPTO],
+                "concept": _concepto_bancario(concepto),
                 "expiration": expiracion_s,
                 "numRef": num_ref,
                 "metadata": metadata,

@@ -53,6 +53,16 @@ class EventoWebhook(Base):
     payload: Mapped[str] = mapped_column(Text)  # sin CLABE (se limpia antes de guardar)
 
 
+class Producto(Base):
+    """Lista de precios del negocio. Se reemplaza completa al subir un Excel o CSV."""
+
+    __tablename__ = "productos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(60))
+    precio_centavos: Mapped[int] = mapped_column(Integer)
+
+
 def normalizar_url(database_url: str) -> str:
     """Render entrega 'postgresql://...'; SQLAlchemy necesita saber que usamos psycopg 3."""
     for prefijo in ("postgres://", "postgresql://"):

@@ -80,6 +80,7 @@
       <div class="columna">
         <div class="etiqueta">Escanea con tu app bancaria (CoDi)</div>
         <div class="monto" id="qr-monto"></div>
+        <div class="cliente" id="qr-producto" hidden></div>
         <div class="cliente" id="qr-cliente"></div>
         <div class="folio" id="qr-folio"></div>
         <div class="cuenta" id="qr-cuenta"></div>
@@ -102,6 +103,7 @@
         <div class="titulo" id="pag-titulo">¡Pagado!</div>
         <div class="monto" id="pag-monto"></div>
         <dl class="comprobante">
+          <dt>Concepto</dt><dd id="pag-concepto"></dd>
           <dt>Cliente</dt><dd id="pag-cliente"></dd>
           <dt>Folio</dt><dd id="pag-folio"></dd>
           <dt>Fecha</dt><dd id="pag-fecha"></dd>
@@ -174,6 +176,8 @@
     if (estado === "pendiente" && c.canal === "qr") {
       if ($("qr").dataset.folio !== c.folio) { $("qr").src = c.qr_url; $("qr").dataset.folio = c.folio; }
       $("qr-monto").textContent = pesos.format(Number(c.monto));
+      $("qr-producto").textContent = c.concepto;
+      $("qr-producto").hidden = c.concepto.endsWith(c.folio);  // concepto automático: no aporta nada
       $("qr-cliente").textContent = c.cliente;
       $("qr-folio").textContent = `Folio ${c.folio}`;
       $("qr-cuenta").textContent = restante(c);
@@ -190,6 +194,7 @@
     if (estado === "pagado" || estado === "pago_incompleto") {
       $("pag-titulo").textContent = estado === "pagado" ? "¡Pagado!" : "Pago incompleto";
       $("pag-monto").textContent = pesos.format(Number(c.monto_pagado ?? c.monto));
+      $("pag-concepto").textContent = c.concepto;
       $("pag-cliente").textContent = c.cliente;
       $("pag-folio").textContent = c.folio;
       $("pag-fecha").textContent = c.pagado_en ? fecha.format(new Date(c.pagado_en * 1000)) : "—";

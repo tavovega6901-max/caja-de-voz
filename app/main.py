@@ -18,6 +18,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
+from . import catalogo
 from .config import Settings
 from .db import Base, crear_fabrica_sesiones, crear_motor
 from .esquemas import CobroEntrada, CobroSalida
@@ -75,6 +76,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         Base.metadata.create_all(motor)
+        catalogo.cargar_inicial(ctx.sesiones)
         log.info("Caja de voz lista. Modo Pey: %s", ctx.pey.modo.upper())
         if manejador_alexa is None:
             log.info("Alexa sin configurar (faltan ALEXA_SKILL_ID, ALEXA_USER_ID o ALEXA_CODIGO_HASH): /alexa responde 503")
@@ -139,6 +141,43 @@ def create_app(
         buf = io.BytesIO()
         segno.make(cobro.qr_string, error="m", micro=False).save(buf, kind="svg", scale=10, border=4, dark="#000", light="#fff")
         return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=3600"})
+
+    # ---------- productos ----------
+
+    def productos_json() -> list[dict[str, str]]:
+        return [{"nombre": r.nombre, "precio": str(r.precio)} for r in catalogo.listar(ctx.sesiones)]
+
+    @app.get("/catalogo", include_in_schema=False)
+    async def pagina_catalogo():
+        return FileResponse(ESTATICOS / "catalogo.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/productos", tags=["productos"])
+    def ver_productos():
+        return productos_json()
+
+    @app.get("/productos.xlsx", tags=["productos"], response_class=Response)
+    def descargar_productos():
+        return Response(
+            catalogo.a_excel(catalogo.listar(ctx.sesiones)),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="productos.xlsx"', "Cache-Control": "no-store"},
+        )
+
+    @app.put("/productos", tags=["productos"], dependencies=[Depends(requiere_token)])
+    async def subir_productos(request: Request):
+        """Reemplaza la lista. El cuerpo es el archivo tal cual: Excel (.xlsx) o CSV."""
+        contenido = bytearray()
+        async for parte in request.stream():
+            contenido += parte
+            if len(contenido) > catalogo.MAX_BYTES:
+                raise HTTPException(413, "El archivo pesa más de 1 MB.")
+        try:
+            renglones = await run_in_threadpool(catalogo.leer_lista, bytes(contenido))
+        except catalogo.ErrorLista as exc:
+            raise HTTPException(422, str(exc)) from exc
+        await run_in_threadpool(catalogo.guardar_lista, ctx.sesiones, renglones)
+        log.info("Lista de productos actualizada: %s productos", len(renglones))
+        return await run_in_threadpool(productos_json)
 
     @app.post("/webhooks/pey", tags=["webhooks"])
     async def webhook_pey(request: Request):

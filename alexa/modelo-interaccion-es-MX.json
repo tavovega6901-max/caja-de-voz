@@ -29,6 +29,76 @@
           ]
         },
         {
+          "name": "CobrarProductoIntent",
+          "slots": [
+            { "name": "cantidad", "type": "AMAZON.NUMBER" },
+            { "name": "producto", "type": "PRODUCTO" },
+            { "name": "cliente", "type": "AMAZON.FirstName" }
+          ],
+          "samples": [
+            "cobra {cantidad} {producto}",
+            "cobra {cantidad} {producto} al cliente",
+            "cobra {cantidad} {producto} a {cliente}",
+            "cobra un {producto}",
+            "cobra un {producto} al cliente",
+            "cobra un {producto} a {cliente}",
+            "cobra una {producto}",
+            "cobra una {producto} al cliente",
+            "cobra una {producto} a {cliente}",
+            "cobra {producto}",
+            "cobra {producto} al cliente",
+            "cobra {producto} a {cliente}",
+            "cobrar {cantidad} {producto}",
+            "cobrar {cantidad} {producto} al cliente",
+            "cobrar {cantidad} {producto} a {cliente}",
+            "cobrar un {producto}",
+            "cobrar un {producto} al cliente",
+            "cobrar un {producto} a {cliente}",
+            "cobrar una {producto}",
+            "cobrar una {producto} al cliente",
+            "cobrar una {producto} a {cliente}",
+            "cobrar {producto}",
+            "cobrar {producto} al cliente",
+            "cobrar {producto} a {cliente}",
+            "cóbrale {cantidad} {producto}",
+            "cóbrale {cantidad} {producto} al cliente",
+            "cóbrale {cantidad} {producto} a {cliente}",
+            "cóbrale un {producto}",
+            "cóbrale un {producto} al cliente",
+            "cóbrale un {producto} a {cliente}",
+            "cóbrale una {producto}",
+            "cóbrale una {producto} al cliente",
+            "cóbrale una {producto} a {cliente}",
+            "cóbrale {producto}",
+            "cóbrale {producto} al cliente",
+            "cóbrale {producto} a {cliente}",
+            "que cobre {cantidad} {producto}",
+            "que cobre {cantidad} {producto} al cliente",
+            "que cobre {cantidad} {producto} a {cliente}",
+            "que cobre un {producto}",
+            "que cobre un {producto} al cliente",
+            "que cobre un {producto} a {cliente}",
+            "que cobre una {producto}",
+            "que cobre una {producto} al cliente",
+            "que cobre una {producto} a {cliente}",
+            "que cobre {producto}",
+            "que cobre {producto} al cliente",
+            "que cobre {producto} a {cliente}",
+            "que le cobre {cantidad} {producto}",
+            "que le cobre {cantidad} {producto} al cliente",
+            "que le cobre {cantidad} {producto} a {cliente}",
+            "que le cobre un {producto}",
+            "que le cobre un {producto} al cliente",
+            "que le cobre un {producto} a {cliente}",
+            "que le cobre una {producto}",
+            "que le cobre una {producto} al cliente",
+            "que le cobre una {producto} a {cliente}",
+            "que le cobre {producto}",
+            "que le cobre {producto} al cliente",
+            "que le cobre {producto} a {cliente}"
+          ]
+        },
+        {
           "name": "CodigoIntent",
           "slots": [
             { "name": "codigo", "type": "AMAZON.FOUR_DIGIT_NUMBER" }
@@ -63,7 +133,23 @@
         { "name": "AMAZON.NavigateHomeIntent", "samples": [] },
         { "name": "AMAZON.FallbackIntent", "samples": [] }
       ],
-      "types": []
+      "types": [
+        {
+          "name": "PRODUCTO",
+          "values": [
+            { "name": { "value": "café americano" } },
+            { "name": { "value": "café latte" } },
+            { "name": { "value": "capuchino" } },
+            { "name": { "value": "chocolate caliente" } },
+            { "name": { "value": "té chai" } },
+            { "name": { "value": "concha" } },
+            { "name": { "value": "croissant" } },
+            { "name": { "value": "panqué de plátano" } },
+            { "name": { "value": "sándwich de pavo" } },
+            { "name": { "value": "agua mineral" } }
+          ]
+        }
+      ]
     }
   }
 }

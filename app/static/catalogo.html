@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Productos · Caja de voz</title>
+<style>
+  :root {
+    --fondo: #0f1720; --tarjeta: #ffffff; --texto: #10202f; --suave: #5b6b7a; --linea: #e3e8ed;
+    --acento: #1f6feb; --ok: #12805c; --ok-fondo: #e7f6ef; --alerta: #b54708; --alerta-fondo: #fff4e5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--fondo); color: var(--texto);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 18px;
+  }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 28px; }
+  header strong { color: #fff; letter-spacing: .02em; }
+  header a { color: #c9d4de; font-size: 16px; }
+  main {
+    width: min(1100px, calc(100% - 32px)); margin: 8px auto 32px; padding: 36px 44px;
+    background: var(--tarjeta); border-radius: 28px;
+    display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 48px; align-items: start;
+  }
+  h1 { font-size: 36px; margin: 0 0 4px; letter-spacing: -.01em; }
+  h2 { font-size: 22px; margin: 0 0 8px; }
+  p { margin: 0 0 16px; color: var(--suave); line-height: 1.45; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 15px; font-weight: 600; color: var(--suave); padding: 8px 0; border-bottom: 2px solid var(--linea); }
+  td { padding: 11px 0; border-bottom: 1px solid var(--linea); overflow-wrap: anywhere; }
+  th:last-child, td:last-child { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 16px; }
+  td:last-child { font-weight: 700; }
+  label { display: block; font-weight: 600; font-size: 16px; margin: 18px 0 6px; }
+  input { width: 100%; font: inherit; font-size: 16px; padding: 11px 12px; border: 1px solid #b9c4ce; border-radius: 10px; background: #fff; color: var(--texto); }
+  button {
+    width: 100%; margin-top: 22px; padding: 14px; font: inherit; font-weight: 700; color: #fff;
+    background: var(--acento); border: 0; border-radius: 12px; cursor: pointer;
+  }
+  button:hover { background: #1a5fca; }
+  button:disabled { background: #8fa3b8; cursor: default; }
+  :focus-visible { outline: 3px solid #8ab8ff; outline-offset: 2px; }
+  #aviso { margin: 16px 0 0; padding: 12px 14px; border-radius: 10px; color: var(--ok); background: var(--ok-fondo); }
+  #aviso.error { color: var(--alerta); background: var(--alerta-fondo); }
+  .ejemplo { margin: 28px 0 0; padding-top: 20px; border-top: 1px solid var(--linea); }
+  .ejemplo b { color: var(--texto); }
+  main a { color: var(--acento); }
+  @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); padding: 28px 22px; gap: 36px; } header { padding: 14px 20px; } }
+</style>
+</head>
+<body>
+<header>
+  <strong>🔊 Caja de voz</strong>
+  <a href="/pantalla">Ver pantalla de cobro</a>
+</header>
+<main>
+  <section>
+    <h1>Productos y precios</h1>
+    <p id="cuantos">Cargando la lista…</p>
+    <table>
+      <thead><tr><th scope="col">Producto</th><th scope="col">Precio</th></tr></thead>
+      <tbody id="filas"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Cambiar la lista</h2>
+    <p>Sube un Excel (.xlsx) o CSV con dos columnas: Producto y Precio. Reemplaza toda la lista actual.
+       <a href="/productos.xlsx">Descargar la lista en Excel</a></p>
+    <form id="forma">
+      <label for="archivo">Archivo</label>
+      <input id="archivo" type="file" accept=".xlsx,.csv" required>
+      <label for="token">Clave de la caja (CAJA_API_TOKEN)</label>
+      <input id="token" type="password" autocomplete="off" required>
+      <button id="subir" type="submit">Subir lista</button>
+    </form>
+    <div id="aviso" role="status" hidden></div>
+    <p class="ejemplo">Para cobrar, di:<br><b id="frase"></b></p>
+  </section>
+</main>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const pesos = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
+
+  function pintar(productos) {
+    $("filas").replaceChildren(...productos.map((p) => {
+      const tr = document.createElement("tr");
+      [p.nombre, pesos.format(Number(p.precio))].forEach((t) => {
+        const td = document.createElement("td"); td.textContent = t; tr.append(td);
+      });
+      return tr;
+    }));
+    $("cuantos").textContent = productos.length === 1 ? "1 producto" : `${productos.length} productos`;
+    const ejemplo = productos[Math.min(1, productos.length - 1)];
+    $("frase").textContent = ejemplo ? `«Alexa, dile a mi cajero que cobre 1 ${ejemplo.nombre.toLowerCase()} al cliente»` : "";
+  }
+  function avisar(texto, error) {
+    $("aviso").hidden = false;
+    $("aviso").textContent = texto;
+    $("aviso").classList.toggle("error", error);
+  }
+
+  fetch("/productos").then((r) => { if (!r.ok) throw r; return r.json(); }).then(pintar)
+    .catch(() => { $("cuantos").textContent = "No se pudo cargar la lista. Recarga la página."; });
+
+  $("forma").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("subir").disabled = true;
+    $("subir").textContent = "Subiendo…";
+    try {
+      const r = await fetch("/productos", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${$("token").value.trim()}`, "Content-Type": "application/octet-stream" },
+        body: $("archivo").files[0],
+      });
+      const datos = await r.json();
+      if (r.ok) { pintar(datos); avisar(`Lista actualizada: ${datos.length} productos.`, false); $("archivo").value = ""; }
+      else if (r.status === 401) avisar("La clave de la caja no es correcta.", true);
+      else avisar(typeof datos.detail === "string" ? datos.detail : "No se pudo subir la lista.", true);
+    } catch {
+      avisar("No hay conexión con la caja. Intenta otra vez.", true);
+    }
+    $("subir").disabled = false;
+    $("subir").textContent = "Subir lista";
+  });
+})();
+</script>
+</body>
+</html>

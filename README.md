@@ -32,6 +32,9 @@ uvicorn app.main:create_app --factory --reload
 | GET | `/cobros/{folio}/qr.svg` | Imagen del QR | No |
 | POST | `/webhooks/pey` | Recibe pagos de Pey (firma Standard Webhooks, idempotente por `webhook-id`) | Firma |
 | GET | `/pantalla` | Pantalla de la caja (WebSocket `/ws/pantalla`) | No |
+| GET | `/catalogo` | Página para ver y subir la lista de productos | No |
+| GET | `/productos`, `/productos.xlsx` | Lista actual, en JSON o Excel | No |
+| PUT | `/productos` | Reemplaza la lista (el cuerpo es el Excel o CSV) | Sí |
 | GET | `/salud` | Chequeo de vida | No |
 | POST | `/simulador/pagar/{folio}` | Solo en modo simulado: dispara el webhook de pago | Sí |
 | POST | `/alexa` | Skill de Alexa (firma y timestamp de Amazon, skill ID y userId propios) | Firma de Amazon |
@@ -64,6 +67,19 @@ Configurarla:
 3. En *Endpoint* elige *HTTPS* y pon `https://<tu-servidor>/alexa`. Debe ser HTTPS público (Render, o un túnel en local).
 4. Genera el hash de tu código con `python -m app.alexa.codigo` y llena las variables `ALEXA_*` de `.env.example`.
 5. Tu `userId` sale en la pestaña *Test* de la consola, en el JSON de entrada (`session.user.userId`).
+
+## Productos y precios
+
+Cada negocio sube su lista y cobra por nombre, sin decir el precio:
+
+> **Tú:** Alexa, dile a mi cajero que cobre un café latte al cliente
+> **Alexa:** Café latte, 65 pesos. Para cobrar 65 pesos, dime tu código de confirmación.
+
+- En `/catalogo` se ve la lista y se sube un Excel (`.xlsx`) o CSV con dos columnas: **Producto** y **Precio**. Subirla pide el `CAJA_API_TOKEN` y reemplaza la lista completa. `/productos.xlsx` descarga la actual.
+- La lista vive en la base de datos. La primera vez se carga el ejemplo de [`datos/productos.csv`](datos/productos.csv).
+- Se puede pedir cantidad ("cobra tres conchas a Juan") y no importan acentos ni plurales. Si el nombre es ambiguo ("café"), Alexa pregunta cuál. Se cobra un producto por pedido.
+- Al abrir la skill ("Alexa, abre mi cajero"), Alexa aprende los primeros 100 productos de la lista. Para que también los reconozca mejor en una sola frase, agrégalos al tipo `PRODUCTO` del modelo de voz.
+- El total debe caber en `MONTO_MAXIMO_VOZ_PESOS` y, en modo real, en `PEY_MAX_PESOS`.
 
 ## Desplegar en Render
 

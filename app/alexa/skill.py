@@ -2,6 +2,7 @@
 
 Flujo:
   "cobra 200 pesos a Juan"  -> CobrarIntent: valida y guarda el cobro PENDIENTE en la sesión. No cobra.
+  "cobra un café latte a Juan" -> CobrarProductoIntent: igual, pero el precio sale de la lista de productos.
   "uno dos tres cuatro"     -> CodigoIntent: compara contra ALEXA_CODIGO_HASH; si es correcto, crea el cobro.
                                Dos códigos incorrectos en la sesión cancelan el cobro pendiente.
   "¿ya pagó Juan?"          -> EstadoIntent: estado del último cobro (de Juan, si se nombra).
@@ -12,6 +13,7 @@ Los handlers del SDK son síncronos y corren en un hilo aparte; para crear el co
 
 import hmac
 import logging
+import re
 import threading
 from collections import deque
 from decimal import Decimal, InvalidOperation
@@ -22,10 +24,12 @@ from ask_sdk_core.dispatch_components import AbstractExceptionHandler, AbstractR
 from ask_sdk_core.handler_input import HandlerInput
 from ask_sdk_core.skill_builder import SkillBuilder
 from ask_sdk_core.utils import get_slot_value, is_intent_name, is_request_type
+from ask_sdk_model.dialog.dynamic_entities_directive import DynamicEntitiesDirective
+from ask_sdk_model.er.dynamic import Entity, EntityListItem, EntityValueAndSynonyms, UpdateBehavior
 from ask_sdk_webservice_support.verifier import AbstractVerifier
 from ask_sdk_webservice_support.webservice_handler import WebserviceSkillHandler
 
-from .. import tiempo
+from .. import catalogo, tiempo
 from ..esquemas import CobroEntrada
 from ..servicio import Contexto, ErrorCobro, a_pesos, crear_cobro, estado_efectivo, ultimo_cobro
 from .codigo import PATRON_CODIGO, verificar_codigo
@@ -34,6 +38,10 @@ log = logging.getLogger(__name__)
 
 FALLOS_POR_SESION = 2
 EJEMPLO = "Di, por ejemplo: cobra doscientos pesos a Juan."
+EJEMPLO_PRODUCTO = "Dime qué producto cobro."
+MAX_CANTIDAD = 50
+MAX_ENTIDADES = 100  # límite de Alexa para entidades dinámicas
+NUMEROS = {"un": 1, "una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10}
 FRASES_ESTADO = {
     "pendiente": "está pendiente de pago",
     "pagado": "ya está pagado",
@@ -104,6 +112,34 @@ def _a_quien(cliente: str) -> str:
     return "" if cliente == "Cliente" else f" a {escape(cliente)}"
 
 
+def _valor(handler_input: HandlerInput, slot: str) -> str:
+    """Lo que Alexa oyó en ese hueco; vacío si no lo entendió (Alexa manda "?")."""
+    valor = (get_slot_value(handler_input, slot) or "").strip()
+    return "" if valor == "?" else valor
+
+
+def separar_cantidad(cantidad: str, producto: str) -> tuple[int | None, str]:
+    """Junta el hueco {cantidad} con un posible número al inicio de {producto} ("dos conchas").
+    Devuelve (None, producto) si la cantidad no se puede usar."""
+    producto = re.sub(r"\s+(al|para el|a el) cliente$", "", producto.strip(), flags=re.IGNORECASE)
+    primera, _, resto = producto.partition(" ")
+    if not cantidad and resto and (primera.lower() in NUMEROS or re.fullmatch(r"[0-9]{1,3}", primera)):
+        cantidad, producto = str(NUMEROS.get(primera.lower(), primera)), resto
+    if not cantidad:
+        return 1, producto
+    if not re.fullmatch(r"[0-9]{1,3}", cantidad) or not 1 <= int(cantidad) <= MAX_CANTIDAD:
+        return None, producto
+    return int(cantidad), producto
+
+
+def _entidades_dinamicas(productos: list[catalogo.Renglon]) -> DynamicEntitiesDirective:
+    """Le enseña a Alexa los productos de la lista actual, sin volver a construir la skill."""
+    valores = [
+        Entity(id=f"p{n}", name=EntityValueAndSynonyms(value=p.nombre)) for n, p in enumerate(productos[:MAX_ENTIDADES])
+    ]
+    return DynamicEntitiesDirective(update_behavior=UpdateBehavior.REPLACE, types=[EntityListItem(name="PRODUCTO", values=valores)])
+
+
 def _decir_minutos(segundos: int) -> str:
     minutos = max(1, -(-segundos // 60))
     return "1 minuto" if minutos == 1 else f"{minutos} minutos"
@@ -116,6 +152,37 @@ class _Base(AbstractRequestHandler):
     def __init__(self, ctx: Contexto, limitador: LimitadorCodigo):
         self.ctx = ctx
         self.limitador = limitador
+
+    def pedir_codigo(self, handler_input: HandlerInput, monto: Decimal, cliente: str, concepto: str | None = None, detalle: str = ""):
+        """Deja el cobro pendiente en la sesión y pide el código. Aquí todavía NO se cobra."""
+        rb = handler_input.response_builder
+        sesion = handler_input.attributes_manager.session_attributes
+        maximo = self.ctx.settings.monto_maximo_voz_pesos
+        if monto > maximo:
+            sesion.pop("pendiente", None)
+            return rb.speak(
+                f"{detalle}Por voz solo puedo cobrar hasta {decir_monto(maximo)}. No hice ningún cobro."
+            ).set_should_end_session(True).response
+
+        cliente = cliente[:60] or "Cliente"
+        sesion["pendiente"] = {"monto": str(monto), "cliente": cliente} | ({"concepto": concepto} if concepto else {})
+        sesion.setdefault("fallos", 0)  # no se reinicia: pedir otro cobro no regala intentos
+        return (
+            rb.speak(f"{detalle}Para cobrar {decir_monto(monto)}{_a_quien(cliente)}, dime tu código de confirmación.")
+            .ask("Dime tu código de cuatro dígitos.")
+            .response
+        )
+
+    def si_bloqueada(self, handler_input: HandlerInput):
+        espera = self.limitador.segundos_bloqueado()
+        if not espera:
+            return None
+        handler_input.attributes_manager.session_attributes.clear()
+        return (
+            handler_input.response_builder.speak(f"La caja está bloqueada por seguridad. Intenta en {_decir_minutos(espera)}.")
+            .set_should_end_session(True)
+            .response
+        )
 
 
 class SesionTerminada(_Base):
@@ -144,7 +211,11 @@ class Bienvenida(_Base):
         return is_request_type("LaunchRequest")(handler_input)
 
     def handle(self, handler_input):
-        return handler_input.response_builder.speak(f"Caja lista. {EJEMPLO}").ask("¿Qué cobro hago?").response
+        rb = handler_input.response_builder
+        productos = catalogo.listar(self.ctx.sesiones)
+        if productos:
+            rb.add_directive(_entidades_dinamicas(productos))
+        return rb.speak(f"Caja lista. {EJEMPLO}").ask("¿Qué cobro hago?").response
 
 
 class Cobrar(_Base):
@@ -152,33 +223,53 @@ class Cobrar(_Base):
         return is_intent_name("CobrarIntent")(handler_input)
 
     def handle(self, handler_input):
-        rb = handler_input.response_builder
-        sesion = handler_input.attributes_manager.session_attributes
-
-        espera = self.limitador.segundos_bloqueado()
-        if espera:
-            sesion.pop("pendiente", None)
-            return rb.speak(f"La caja está bloqueada por seguridad. Intenta en {_decir_minutos(espera)}.").set_should_end_session(True).response
-
+        if bloqueada := self.si_bloqueada(handler_input):
+            return bloqueada
         monto = leer_monto(get_slot_value(handler_input, "pesos"), get_slot_value(handler_input, "centavos"))
         if monto is None or monto <= 0:
-            return rb.speak(f"No entendí el monto. {EJEMPLO}").ask(EJEMPLO).response
+            return handler_input.response_builder.speak(f"No entendí el monto. {EJEMPLO}").ask(EJEMPLO).response
+        return self.pedir_codigo(handler_input, monto, _valor(handler_input, "cliente"))
 
-        maximo = self.ctx.settings.monto_maximo_voz_pesos
-        if monto > maximo:
-            sesion.pop("pendiente", None)
-            return rb.speak(
-                f"Por voz solo puedo cobrar hasta {decir_monto(maximo)}. No hice ningún cobro."
-            ).set_should_end_session(True).response
 
-        cliente = (get_slot_value(handler_input, "cliente") or "").strip()[:60]
-        cliente = cliente if cliente and cliente != "?" else "Cliente"
-        sesion["pendiente"] = {"monto": str(monto), "cliente": cliente}
-        sesion.setdefault("fallos", 0)  # no se reinicia: pedir otro cobro no regala intentos
-        return (
-            rb.speak(f"Para cobrar {decir_monto(monto)}{_a_quien(cliente)}, dime tu código de confirmación.")
-            .ask("Dime tu código de cuatro dígitos.")
-            .response
+class CobrarProducto(_Base):
+    def can_handle(self, handler_input):
+        return is_intent_name("CobrarProductoIntent")(handler_input)
+
+    def handle(self, handler_input):
+        if bloqueada := self.si_bloqueada(handler_input):
+            return bloqueada
+        rb = handler_input.response_builder
+        # Si algo de este pedido no se entiende, no debe quedar vivo el cobro anterior:
+        # el código que se diga después cobraría otra cosa.
+        handler_input.attributes_manager.session_attributes.pop("pendiente", None)
+        cliente = _valor(handler_input, "cliente")
+        cantidad, dicho = separar_cantidad(_valor(handler_input, "cantidad"), _valor(handler_input, "producto"))
+        if cantidad is None:
+            return rb.speak(f"Puedo cobrar de 1 a {MAX_CANTIDAD} piezas. ¿Cuántas son?").ask(EJEMPLO_PRODUCTO).response
+        if not dicho:
+            return rb.speak(f"No escuché el producto. {EJEMPLO_PRODUCTO}").ask(EJEMPLO_PRODUCTO).response
+        if dicho.lower() in ("peso", "pesos"):  # "cobra 5 pesos" que Alexa tomó como producto
+            return self.pedir_codigo(handler_input, Decimal(cantidad).quantize(Decimal("0.01")), cliente)
+
+        encontrados = catalogo.buscar(catalogo.listar(self.ctx.sesiones), dicho)
+        if not encontrados:
+            return rb.speak(f"No tengo {escape(dicho)} en la lista de productos. {EJEMPLO_PRODUCTO}").ask(EJEMPLO_PRODUCTO).response
+        if len(encontrados) > 1:
+            opciones = [escape(p.nombre) for p in encontrados[:4]]
+            return (
+                rb.speak(f"Tengo {', '.join(opciones[:-1])} y {opciones[-1]}. Di: cobra, y el nombre completo.")
+                .ask(EJEMPLO_PRODUCTO)
+                .response
+            )
+
+        producto = encontrados[0]
+        nombre = escape(producto.nombre)
+        if cantidad == 1:
+            detalle = f"{nombre}, {decir_monto(producto.precio)}. "
+        else:
+            detalle = f"{cantidad} de {nombre}, a {decir_monto(producto.precio)} cada uno. "
+        return self.pedir_codigo(
+            handler_input, producto.precio * cantidad, cliente, f"{cantidad} x {producto.nombre}"[:40].strip(), detalle
         )
 
 
@@ -193,10 +284,8 @@ class Codigo(_Base):
         if not pendiente:
             return rb.speak(f"No hay ningún cobro esperando código. {EJEMPLO}").ask(EJEMPLO).response
 
-        espera = self.limitador.segundos_bloqueado()
-        if espera:
-            sesion.clear()
-            return rb.speak(f"La caja está bloqueada por seguridad. Intenta en {_decir_minutos(espera)}.").set_should_end_session(True).response
+        if bloqueada := self.si_bloqueada(handler_input):
+            return bloqueada
 
         codigo = get_slot_value(handler_input, "codigo") or ""
         if not PATRON_CODIGO.match(codigo):
@@ -217,13 +306,14 @@ class Codigo(_Base):
         try:
             monto = Decimal(str(pendiente["monto"]))
             cliente = str(pendiente.get("cliente") or "Cliente")[:60]
+            concepto = str(pendiente["concepto"])[:40] if pendiente.get("concepto") else None
         except (InvalidOperation, KeyError, TypeError):
             return rb.speak("No pude leer el cobro pendiente. Pídelo otra vez.").set_should_end_session(True).response
         if not (0 < monto <= self.ctx.settings.monto_maximo_voz_pesos):
             return rb.speak("Ese monto ya no es válido. Pide el cobro otra vez.").set_should_end_session(True).response
 
         try:
-            cobro = anyio.from_thread.run(crear_cobro, self.ctx, CobroEntrada(monto=monto, cliente=cliente, canal="qr"))
+            cobro = anyio.from_thread.run(crear_cobro, self.ctx, CobroEntrada(monto=monto, cliente=cliente, concepto=concepto, canal="qr"))
         except ErrorCobro as exc:
             if exc.status_code == 422:
                 frase = "Pey no permitió el cobro porque pasa el tope de pruebas configurado."
@@ -267,7 +357,8 @@ class Ayuda(_Base):
 
     def handle(self, handler_input):
         texto = (
-            "Puedo cobrar con CoDi. Di: cobra doscientos pesos a Juan, y te pediré tu código para confirmar. "
+            "Puedo cobrar con CoDi. Di: cobra doscientos pesos a Juan, o di un producto de tu lista, "
+            "por ejemplo: cobra un café latte. Te pediré tu código para confirmar. "
             "También puedes preguntar: ¿ya pagó Juan?"
         )
         return handler_input.response_builder.speak(texto).ask(EJEMPLO).response
@@ -311,7 +402,7 @@ def crear_manejador_alexa(ctx: Contexto, verificadores: list[AbstractVerifier] |
     sb = SkillBuilder()
     sb.skill_id = ctx.settings.alexa_skill_id  # el SDK rechaza peticiones de otra skill
     limitador = LimitadorCodigo()
-    for clase in (SesionTerminada, UsuarioAjeno, Bienvenida, Cobrar, Codigo, Estado, Ayuda, Salir, NoEntendi):
+    for clase in (SesionTerminada, UsuarioAjeno, Bienvenida, Cobrar, CobrarProducto, Codigo, Estado, Ayuda, Salir, NoEntendi):
         sb.add_request_handler(clase(ctx, limitador))
     sb.add_exception_handler(ErrorInesperado())
     por_defecto = verificadores is None
