@@ -3,6 +3,7 @@
 Flujo:
   "cobra 200 pesos a Juan"  -> CobrarIntent: valida y guarda el cobro PENDIENTE en la sesión. No cobra.
   "cobra un café latte a Juan" -> CobrarProductoIntent: igual, pero el precio sale de la lista de productos.
+  "agrega una concha"       -> AgregarProductoIntent: suma productos al pedido pendiente, antes del código.
   "uno dos tres cuatro"     -> CodigoIntent: compara contra ALEXA_CODIGO_HASH; si es correcto, crea el cobro.
                                Dos códigos incorrectos en la sesión cancelan el cobro pendiente.
   "¿ya pagó Juan?"          -> EstadoIntent: estado del último cobro (de Juan, si se nombra).
@@ -133,6 +134,35 @@ def separar_cantidad(cantidad: str, producto: str) -> tuple[int | None, str]:
     return int(cantidad), producto
 
 
+_NUMERO = r"(?:" + "|".join(NUMEROS) + r"|[0-9]{1,3})"
+_ENTRE_PRODUCTOS = re.compile(rf"\s*,\s*(?:y\s+)?|\s+(?:y|más)\s+|\s+(?={_NUMERO}\s)", re.IGNORECASE)
+
+
+def separar_productos(lista: list[catalogo.Renglon], dicho: str) -> list[str]:
+    """«café latte y un sándwich de pavo» -> dos productos. Si un producto de la lista lleva
+    "y" o un número en el nombre («sándwich de jamón y queso»), no se parte."""
+    cortes = [(0, 0)] + [m.span() for m in _ENTRE_PRODUCTOS.finditer(dicho)] + [(len(dicho), len(dicho))]
+    productos, i = [], 0
+    while i < len(cortes) - 1:
+        for j in range(len(cortes) - 1, i, -1):  # primero el trozo más largo que sea un solo producto
+            trozo = dicho[cortes[i][1] : cortes[j][0]].strip()
+            if j == i + 1 or catalogo.contiene(lista, separar_cantidad("", trozo)[1]):
+                break
+        if trozo:
+            productos.append(trozo)
+        i = j
+    return productos
+
+
+def resumir_pedido(productos: list[tuple[str, int]]) -> str:
+    """El concepto del cobro, en los 40 caracteres que permite Pey."""
+    partes = [f"{piezas} x {nombre}" for nombre, piezas in productos]
+    completo = ", ".join(partes)
+    if len(completo) <= 40 or len(partes) == 1:
+        return completo[:40].strip()
+    return f"{partes[0][:32].strip()} y {len(partes) - 1} más"
+
+
 def _entidades_dinamicas(productos: list[catalogo.Renglon]) -> DynamicEntitiesDirective:
     """Le enseña a Alexa los productos de la lista actual, sin volver a construir la skill."""
     valores = [
@@ -251,46 +281,110 @@ class CobrarUnPeso(_Base):
         )
 
 
-class CobrarProducto(_Base):
+class ErrorPedido(Exception):
+    """El pedido no se puede cobrar; el mensaje es lo que dice Alexa."""
+
+
+class _ConProductos(_Base):
+    """Lo común entre pedir productos y agregarlos a un pedido que espera código."""
+
+    def leer_pedido(self, handler_input: HandlerInput, lista: list[catalogo.Renglon]) -> list[tuple[catalogo.Renglon, int]]:
+        """Los productos que se dijeron, con su cantidad. ErrorPedido si alguno no se entiende:
+        nunca se cobra un pedido a medias."""
+        dichos = []
+        for sufijo in ("", "Dos", "Tres"):
+            producto = _valor(handler_input, f"producto{sufijo}")
+            cantidad = _valor(handler_input, f"cantidad{sufijo}")
+            if not producto and not cantidad and sufijo:
+                continue
+            # Alexa puede meter varios productos en un solo hueco: "café latte y un sándwich de pavo".
+            trozos = separar_productos(lista, producto) or [""]
+            dichos.append((cantidad, trozos[0]))
+            dichos += [("", trozo) for trozo in trozos[1:]]
+        log.info("Alexa: pedido de productos %s", dichos)
+
+        pedido = []
+        for cantidad, dicho in dichos:
+            piezas, dicho = separar_cantidad(cantidad, dicho)
+            if piezas is None:
+                raise ErrorPedido(f"Puedo cobrar de 1 a {MAX_CANTIDAD} piezas de cada producto.")
+            if not dicho:
+                raise ErrorPedido("No escuché el producto.")
+            encontrados = catalogo.buscar(lista, dicho)
+            if not encontrados:
+                raise ErrorPedido(f"No tengo {escape(dicho)} en la lista de productos.")
+            if len(encontrados) > 1:
+                opciones = [escape(r.nombre) for r in encontrados[:4]]
+                raise ErrorPedido(f"Tengo {', '.join(opciones[:-1])} y {opciones[-1]}. Dime el nombre completo.")
+            pedido.append((encontrados[0], piezas))
+        return pedido
+
+    def cobrar_pedido(self, handler_input: HandlerInput, pedido: list[tuple[catalogo.Renglon, int]], cliente: str):
+        juntos: dict[str, tuple[catalogo.Renglon, int]] = {}
+        for renglon, piezas in pedido:  # "una concha y una concha" son dos conchas
+            juntos[renglon.nombre] = (renglon, piezas + juntos.get(renglon.nombre, (renglon, 0))[1])
+        detalle = ""
+        for renglon, piezas in juntos.values():
+            if piezas == 1:
+                detalle += f"{escape(renglon.nombre)}, {decir_monto(renglon.precio)}. "
+            else:
+                detalle += f"{piezas} de {escape(renglon.nombre)}, a {decir_monto(renglon.precio)} cada uno. "
+        total = sum((r.precio * n for r, n in juntos.values()), Decimal(0))
+        if total > self.maximo:
+            detalle += f"Son {decir_monto(total)}. "
+        respuesta = self.pedir_codigo(handler_input, total, cliente, resumir_pedido([(r.nombre, n) for r, n in juntos.values()]), detalle)
+        pendiente = handler_input.attributes_manager.session_attributes.get("pendiente")
+        if pendiente:  # para poder agregarle más productos antes del código
+            pendiente["productos"] = [[r.nombre, n] for r, n in juntos.values()]
+        return respuesta
+
+
+class CobrarProducto(_ConProductos):
     def can_handle(self, handler_input):
         return is_intent_name("CobrarProductoIntent")(handler_input)
 
     def handle(self, handler_input):
         if bloqueada := self.si_bloqueada(handler_input):
             return bloqueada
-        rb = handler_input.response_builder
         # Si algo de este pedido no se entiende, no debe quedar vivo el cobro anterior:
         # el código que se diga después cobraría otra cosa.
         handler_input.attributes_manager.session_attributes.pop("pendiente", None)
         cliente = _valor(handler_input, "cliente")
         cantidad, dicho = separar_cantidad(_valor(handler_input, "cantidad"), _valor(handler_input, "producto"))
-        if cantidad is None:
-            return rb.speak(f"Puedo cobrar de 1 a {MAX_CANTIDAD} piezas. ¿Cuántas son?").ask(EJEMPLO_PRODUCTO).response
-        if not dicho:
-            return rb.speak(f"No escuché el producto. {EJEMPLO_PRODUCTO}").ask(EJEMPLO_PRODUCTO).response
-        if dicho.lower() in ("peso", "pesos"):  # "cobra 5 pesos" que Alexa tomó como producto
+        if cantidad and dicho.lower() in ("peso", "pesos") and not _valor(handler_input, "productoDos"):
+            # "cobra 5 pesos" que Alexa tomó como producto
             return self.pedir_codigo(handler_input, Decimal(cantidad).quantize(Decimal("0.01")), cliente)
+        try:
+            pedido = self.leer_pedido(handler_input, catalogo.listar(self.ctx.sesiones))
+        except ErrorPedido as exc:
+            return handler_input.response_builder.speak(f"{exc} Pídeme el cobro otra vez.").ask(EJEMPLO_PRODUCTO).response
+        return self.cobrar_pedido(handler_input, pedido, cliente)
 
-        encontrados = catalogo.buscar(catalogo.listar(self.ctx.sesiones), dicho)
-        if not encontrados:
-            return rb.speak(f"No tengo {escape(dicho)} en la lista de productos. {EJEMPLO_PRODUCTO}").ask(EJEMPLO_PRODUCTO).response
-        if len(encontrados) > 1:
-            opciones = [escape(p.nombre) for p in encontrados[:4]]
-            return (
-                rb.speak(f"Tengo {', '.join(opciones[:-1])} y {opciones[-1]}. Di: cobra, y el nombre completo.")
-                .ask(EJEMPLO_PRODUCTO)
-                .response
-            )
 
-        producto = encontrados[0]
-        nombre = escape(producto.nombre)
-        if cantidad == 1:
-            detalle = f"{nombre}, {decir_monto(producto.precio)}. "
-        else:
-            detalle = f"{cantidad} de {nombre}, a {decir_monto(producto.precio)} cada uno. "
-        return self.pedir_codigo(
-            handler_input, producto.precio * cantidad, cliente, f"{cantidad} x {producto.nombre}"[:40].strip(), detalle
-        )
+class AgregarProducto(_ConProductos):
+    """"Agrega una concha", antes de decir el código."""
+
+    def can_handle(self, handler_input):
+        return is_intent_name("AgregarProductoIntent")(handler_input)
+
+    def handle(self, handler_input):
+        if bloqueada := self.si_bloqueada(handler_input):
+            return bloqueada
+        pendiente = handler_input.attributes_manager.session_attributes.get("pendiente") or {}
+        lista = catalogo.listar(self.ctx.sesiones)
+        precios = {r.nombre: r for r in lista}
+        anteriores = pendiente.get("productos") or []
+        try:
+            if pendiente and not anteriores:
+                raise ErrorPedido("Ese cobro es por monto y no le puedo agregar productos.")
+            if any(nombre not in precios for nombre, _ in anteriores):
+                raise ErrorPedido("La lista de productos cambió.")
+            nuevos = self.leer_pedido(handler_input, lista)
+        except ErrorPedido as exc:
+            sigue = f" Tu pedido sigue en {decir_monto(Decimal(pendiente['monto']))}. Dime tu código o agrega otro producto." if pendiente else ""
+            return handler_input.response_builder.speak(f"{exc}{sigue}").ask(EJEMPLO_PRODUCTO).response
+        pedido = [(precios[nombre], int(piezas)) for nombre, piezas in anteriores] + nuevos
+        return self.cobrar_pedido(handler_input, pedido, pendiente.get("cliente", ""))
 
 
 class Codigo(_Base):
@@ -378,7 +472,7 @@ class Ayuda(_Base):
     def handle(self, handler_input):
         texto = (
             "Puedo cobrar con CoDi. Di: cobra doscientos pesos a Juan, o di un producto de tu lista, "
-            "por ejemplo: cobra un café latte. Te pediré tu código para confirmar. "
+            "por ejemplo: cobra un café latte y una concha. Te pediré tu código para confirmar. "
             "También puedes preguntar: ¿ya pagó Juan?"
         )
         return handler_input.response_builder.speak(texto).ask(EJEMPLO).response
@@ -422,7 +516,7 @@ def crear_manejador_alexa(ctx: Contexto, verificadores: list[AbstractVerifier] |
     sb = SkillBuilder()
     sb.skill_id = ctx.settings.alexa_skill_id  # el SDK rechaza peticiones de otra skill
     limitador = LimitadorCodigo()
-    for clase in (SesionTerminada, UsuarioAjeno, Bienvenida, Cobrar, CobrarUnPeso, CobrarProducto, Codigo, Estado, Ayuda, Salir, NoEntendi):
+    for clase in (SesionTerminada, UsuarioAjeno, Bienvenida, Cobrar, CobrarUnPeso, CobrarProducto, AgregarProducto, Codigo, Estado, Ayuda, Salir, NoEntendi):
         sb.add_request_handler(clase(ctx, limitador))
     sb.add_exception_handler(ErrorInesperado())
     por_defecto = verificadores is None

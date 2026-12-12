@@ -207,6 +207,12 @@ def _raices(texto: str) -> tuple[str, ...]:
     return tuple(raices)
 
 
+def contiene(renglones: list[Renglon], dicho: str) -> bool:
+    """¿Todas las palabras dichas caben en el nombre de un mismo producto?"""
+    buscado = set(_raices(dicho))
+    return bool(buscado) and any(buscado <= set(_raices(r.nombre)) for r in renglones)
+
+
 def buscar(renglones: list[Renglon], dicho: str) -> list[Renglon]:
     """Uno = encontrado; varios = hay que preguntar cuál; ninguno = no está en la lista."""
     buscado = _raices(dicho)

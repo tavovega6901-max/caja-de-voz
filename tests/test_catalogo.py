@@ -127,7 +127,7 @@ def producto(c, sesion=None, **slots):
 def test_un_cafe_latte_al_cliente(alexa):  # noqa: F811
     texto, sesion, fin = producto(alexa, cantidad="1", producto="café latte")
     assert "Café latte, 20 pesos" in texto and "código" in texto and fin is False
-    assert sesion["pendiente"] == {"monto": "20.00", "cliente": "Cliente", "concepto": "1 x Café latte"}
+    assert sesion["pendiente"] == {"monto": "20.00", "cliente": "Cliente", "concepto": "1 x Café latte", "productos": [["Café latte", 1]]}
     assert cuantos_cobros(alexa) == 0  # sin código no se cobra
 
     with alexa.websocket_connect("/ws/pantalla") as ws:
@@ -169,6 +169,55 @@ def test_lo_que_no_se_puede_cobrar_borra_el_pendiente(alexa, slots, frase):  # n
     _, sesion, _ = producto(alexa, producto="latte")
     texto, sesion, _ = producto(alexa, sesion=sesion, **slots)
     assert frase in texto and "pendiente" not in sesion
+
+
+LATTE_Y_PAVO = ("105.00", "1 x Café latte, 1 x Sándwich de pavo")
+
+
+@pytest.mark.parametrize(
+    "slots, esperado",
+    [
+        ({"producto": "café latte", "productoDos": "sándwich de pavo"}, LATTE_Y_PAVO),
+        ({"producto": "café latte y un sándwich de pavo"}, LATTE_Y_PAVO),  # todo en un hueco
+        ({"cantidad": "1", "producto": "café latte un sandwich de pavo al cliente"}, LATTE_Y_PAVO),
+        ({"cantidad": "2", "producto": "latte", "cantidadDos": "3", "productoDos": "conchas"}, ("106.00", "2 x Café latte, 3 x Concha")),
+        ({"producto": "sándwich de pavo y té chai"}, ("143.00", "1 x Sándwich de pavo, 1 x Té chai")),
+        ({"producto": "una concha", "productoDos": "una concha"}, ("44.00", "2 x Concha")),
+        ({"producto": "latte", "productoDos": "concha", "productoTres": "agua mineral"}, ("72.00", "1 x Café latte y 2 más")),
+    ],
+)
+def test_varios_productos_en_un_pedido(alexa, slots, esperado):  # noqa: F811
+    texto, sesion, _ = producto(alexa, **slots)
+    assert (sesion["pendiente"]["monto"], sesion["pendiente"]["concepto"]) == esperado, texto
+    decir(alexa, intent="CodigoIntent", slots={"codigo": CODIGO}, sesion=sesion)
+    assert cuantos_cobros(alexa) == 1
+
+
+def test_si_un_producto_no_esta_no_se_cobra_el_pedido_a_medias(alexa):  # noqa: F811
+    texto, sesion, _ = producto(alexa, producto="latte", productoDos="pizza")
+    assert "No tengo pizza" in texto and "pendiente" not in sesion
+
+
+def test_un_producto_con_y_en_el_nombre_no_se_parte(alexa):  # noqa: F811
+    alexa.put("/productos", content="Producto,Precio\nSándwich de jamón y queso,50\nPizza 4 quesos,90\nConcha,20".encode(), headers=AUTH)
+    _, sesion, _ = producto(alexa, producto="un sándwich de jamón y queso y dos conchas")
+    assert sesion["pendiente"]["productos"] == [["Sándwich de jamón y queso", 1], ["Concha", 2]]
+    _, sesion, _ = producto(alexa, producto="pizza 4 quesos")
+    assert sesion["pendiente"]["productos"] == [["Pizza 4 quesos", 1]]
+
+
+def test_agregar_antes_del_codigo(alexa):  # noqa: F811
+    agregar = lambda sesion, **slots: decir(alexa, intent="AgregarProductoIntent", slots=slots, sesion=sesion)  # noqa: E731
+    _, sesion, _ = producto(alexa, producto="latte", cliente="Juan")
+    texto, sesion, fin = agregar(sesion, producto="una concha")
+    assert "Para cobrar 42 pesos a Juan" in texto and fin is False
+    texto, sesion, _ = agregar(sesion, producto="pizza")  # no se entendió: el pedido queda igual y se dice
+    assert "No tengo pizza" in texto and "sigue en 42 pesos" in texto and sesion["pendiente"]["monto"] == "42.00"
+    _, sesion, _ = agregar({}, producto="latte")  # sin pedido previo, empieza uno
+    assert sesion["pendiente"]["monto"] == "20.00"
+    _, sesion, _ = decir(alexa, intent="CobrarIntent", slots={"pesos": "5"})
+    texto, sesion, _ = agregar(sesion, producto="latte")
+    assert "por monto" in texto and sesion["pendiente"]["monto"] == "5.00"
 
 
 def test_pesos_tomado_como_producto(alexa):  # noqa: F811
