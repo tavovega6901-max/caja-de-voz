@@ -13,17 +13,19 @@ from typing import TYPE_CHECKING
 import segno
 from ask_sdk_core.exceptions import AskSdkException
 from fastapi import Depends, FastAPI, HTTPException, Path as RutaParam, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import ValidationError
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
-from . import catalogo
+from . import catalogo, demo
 from .config import Settings
 from .db import Base, crear_fabrica_sesiones, crear_motor
 from .esquemas import CobroEntrada, CobroSalida
 from .pantallas import HubPantallas
 from .pey import PeyClient, PeyClientSimulado, crear_cliente_pey
+from .seguridad import CABECERAS, leer_cuerpo, pagina
 from .servicio import (
     Contexto,
     ErrorCobro,
@@ -42,7 +44,7 @@ if TYPE_CHECKING:  # solo para el editor: importarlo de verdad carga certvalidat
 
 log = logging.getLogger("caja")
 ESTATICOS = Path(__file__).parent / "static"
-PATRON_FOLIO = r"^CV-[A-Z0-9]{6}$"
+PATRON_FOLIO = r"^(CV|DM)-[A-Z0-9]{6}$"
 
 
 def create_app(
@@ -85,8 +87,22 @@ def create_app(
         await ctx.pey.cerrar()
         motor.dispose()
 
-    app = FastAPI(title="Caja de voz", version="0.1.0", lifespan=lifespan)
+    en_produccion = settings.pey_modo == "real"
+    # En producción no se publica la documentación interactiva de la API.
+    sin_docs = dict(docs_url=None, redoc_url=None, openapi_url=None) if en_produccion else {}
+    app = FastAPI(title="Caja de voz", version="0.1.0", lifespan=lifespan, **sin_docs)
     app.state.ctx = ctx
+
+    @app.middleware("http")
+    async def cabeceras_de_seguridad(request: Request, siguiente):
+        largo = request.headers.get("content-length", "0")
+        if not largo.isdigit() or int(largo) > catalogo.MAX_BYTES:
+            respuesta = JSONResponse({"detail": "El archivo pesa más de 1 MB."}, status_code=413)
+        else:
+            respuesta = await siguiente(request)
+        for nombre, valor in CABECERAS.items():
+            respuesta.headers.setdefault(nombre, valor)
+        return respuesta
 
     bearer = HTTPBearer(auto_error=False)
 
@@ -105,7 +121,7 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     async def inicio():
-        return RedirectResponse("/pantalla")
+        return RedirectResponse("/demo" if settings.demo_publica else "/pantalla")
 
     @app.get("/salud", tags=["sistema"])
     async def salud():
@@ -148,7 +164,7 @@ def create_app(
 
     @app.get("/catalogo", include_in_schema=False)
     async def pagina_catalogo():
-        return FileResponse(ESTATICOS / "catalogo.html", headers={"Cache-Control": "no-store"})
+        return pagina(ESTATICOS / "catalogo.html")
 
     @app.get("/productos", tags=["productos"])
     def ver_productos():
@@ -165,13 +181,9 @@ def create_app(
     @app.put("/productos", tags=["productos"], dependencies=[Depends(requiere_token)])
     async def subir_productos(request: Request):
         """Reemplaza la lista. El cuerpo es el archivo tal cual: Excel (.xlsx) o CSV."""
-        contenido = bytearray()
-        async for parte in request.stream():
-            contenido += parte
-            if len(contenido) > catalogo.MAX_BYTES:
-                raise HTTPException(413, "El archivo pesa más de 1 MB.")
+        contenido = await leer_cuerpo(request, catalogo.MAX_BYTES, "El archivo pesa más de 1 MB.")
         try:
-            renglones = await run_in_threadpool(catalogo.leer_lista, bytes(contenido))
+            renglones = await run_in_threadpool(catalogo.leer_lista, contenido)
         except catalogo.ErrorLista as exc:
             raise HTTPException(422, str(exc)) from exc
         await run_in_threadpool(catalogo.guardar_lista, ctx.sesiones, renglones)
@@ -180,7 +192,7 @@ def create_app(
 
     @app.post("/webhooks/pey", tags=["webhooks"])
     async def webhook_pey(request: Request):
-        cuerpo = await request.body()  # crudo: la firma se calcula sobre estos bytes exactos
+        cuerpo = await leer_cuerpo(request)  # crudo: la firma se calcula sobre estos bytes exactos
         respuesta = await recibir_webhook(ctx, cuerpo, request.headers)
         return JSONResponse(respuesta.cuerpo, status_code=respuesta.status)
 
@@ -191,7 +203,7 @@ def create_app(
         if manejador_alexa is None:
             return JSONResponse({"detail": "Alexa no está configurada"}, status_code=503)
         try:
-            cuerpo = (await request.body()).decode("utf-8")
+            cuerpo = (await leer_cuerpo(request)).decode("utf-8")
         except UnicodeDecodeError:
             return JSONResponse({"detail": "Petición inválida"}, status_code=400)
         try:
@@ -204,11 +216,12 @@ def create_app(
 
     @app.get("/pantalla", include_in_schema=False)
     async def pantalla():
-        return FileResponse(ESTATICOS / "pantalla.html", headers={"Cache-Control": "no-store"})
+        return pagina(ESTATICOS / "pantalla.html")
 
     @app.websocket("/ws/pantalla")
     async def ws_pantalla(ws: WebSocket):
-        await ctx.hub.conectar(ws)
+        if not await ctx.hub.conectar(ws):
+            return
         try:
             await ws.send_json(mensaje_pantalla(ctx, "estado", ultimo_cobro_visible(ctx)))
             while True:
@@ -217,6 +230,29 @@ def create_app(
             pass
         finally:
             ctx.hub.desconectar(ws)
+
+    # ---------- demo pública ----------
+
+    if settings.demo_publica:
+        limite_demo = demo.LimiteDemo()
+
+        @app.get("/demo", include_in_schema=False)
+        async def pagina_demo():
+            return pagina(ESTATICOS / "demo.html")
+
+        @app.post("/demo/cobros", status_code=201, tags=["demo"])
+        async def cobro_demo(request: Request):
+            """Sin token a propósito: ver los límites en app/demo.py. El cuerpo se lee a mano para
+            cortar peticiones enormes antes de procesarlas."""
+            cuerpo = await leer_cuerpo(request, demo.MAX_CUERPO)
+            try:
+                entrada = demo.PedidoDemo.model_validate_json(cuerpo)
+            except ValidationError as exc:
+                raise HTTPException(422, "Escribe el pedido en una frase de hasta 120 letras.") from exc
+            try:
+                return await demo.cobrar(ctx, limite_demo, demo.visitante(request), entrada.texto)
+            except ErrorCobro as exc:
+                raise HTTPException(exc.status_code, exc.mensaje) from exc
 
     # ---------- simulador (solo PEY_MODO=simulado) ----------
 

@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./caja.db"
     simulador_webhook_secret: SecretStr | None = None
 
+    # Demo pública en /demo (cobros fijos de 1 peso, sin claves). "false" la apaga.
+    demo_publica: bool = True
+
     # Alexa (Etapa 2). Si falta alguna de las tres primeras, POST /alexa responde 503.
     alexa_skill_id: str | None = None
     alexa_user_id: SecretStr | None = None

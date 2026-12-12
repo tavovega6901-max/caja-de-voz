@@ -35,6 +35,8 @@ uvicorn app.main:create_app --factory --reload
 | GET | `/catalogo` | Página para ver y subir la lista de productos | No |
 | GET | `/productos`, `/productos.xlsx` | Lista actual, en JSON o Excel | No |
 | PUT | `/productos` | Reemplaza la lista (el cuerpo es el Excel o CSV) | Sí |
+| GET | `/demo` | Demo pública sin Alexa: se escribe el pedido y sale un QR de $1 | No |
+| POST | `/demo/cobros` | Crea el cobro de la demo (monto fijo, con límites) | No |
 | GET | `/salud` | Chequeo de vida | No |
 | POST | `/simulador/pagar/{folio}` | Solo en modo simulado: dispara el webhook de pago | Sí |
 | POST | `/alexa` | Skill de Alexa (firma y timestamp de Amazon, skill ID y userId propios) | Firma de Amazon |
@@ -82,6 +84,10 @@ Cada negocio sube su lista y cobra por nombre, sin decir el precio:
 - Al abrir la skill ("Alexa, abre mi cajero"), Alexa aprende los primeros 100 productos de la lista. Para que también los reconozca mejor en una sola frase, agrégalos al tipo `PRODUCTO` del modelo de voz.
 - El total debe caber en `MONTO_MAXIMO_VOZ_PESOS` y, en modo real, en `PEY_MAX_PESOS`.
 
+## Demo pública
+
+`/demo` deja probar la caja sin Alexa: se escribe (o se dicta) "cobra un café latte y una concha", se entiende con el mismo código que usa la skill y sale un QR CoDi real. El cobro siempre es de **1 peso**, aunque el pedido sume más. Los cobros de la demo tienen folio `DM-` y no aparecen en la pantalla del negocio. Límites: 6 por visitante cada 10 minutos y 200 al día. `DEMO_PUBLICA=false` la apaga.
+
 ## Desplegar en Render
 
 El archivo [`render.yaml`](render.yaml) crea todo: la app (plan gratis, región Virginia) y una base Postgres sin acceso desde internet.
@@ -100,5 +106,7 @@ Límites del plan gratis:
 ## Seguridad
 
 - Secretos solo en `.env` (ignorado por git). Nada de CLABEs ni datos bancarios en el repo.
-- La CLABE que Pey incluye en los webhooks se borra antes de guardar el evento.
+- De los webhooks de Pey solo se guardan tipo, identificadores, monto y fecha; nunca la CLABE ni datos de quien paga.
+- La clave de rastreo y la transacción salen enmascaradas (`••••1234`): la pantalla es pública.
+- Las páginas mandan CSP y cabeceras de seguridad, y las peticiones tienen límite de tamaño. En modo real, `/docs` no se publica.
 - Los teléfonos se muestran enmascarados (`******1234`).

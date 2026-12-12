@@ -56,4 +56,3 @@ class CobroSalida(BaseModel):
     clave_rastreo: str | None = None
     transaccion: str | None = None
     qr_url: str | None = None
-    error: str | None = None

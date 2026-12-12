@@ -50,7 +50,7 @@ class EventoWebhook(Base):
     recibido_en: Mapped[int] = mapped_column(Integer)
     procesado_en: Mapped[int | None] = mapped_column(Integer)
     resultado: Mapped[str | None] = mapped_column(String(40))
-    payload: Mapped[str] = mapped_column(Text)  # sin CLABE (se limpia antes de guardar)
+    payload: Mapped[str] = mapped_column(Text)  # solo tipo, ids, monto y fecha; nada de la persona
 
 
 class Producto(Base):

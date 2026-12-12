@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prueba Caja de voz</title>
+<meta name="description" content="Pide un cobro por escrito o dictado y genera un QR CoDi real de 1 peso.">
+<style>
+  :root {
+    --fondo: #0f1720; --tarjeta: #ffffff; --texto: #10202f; --suave: #5b6b7a; --linea: #e3e8ed;
+    --acento: #1f6feb; --ok: #12805c; --ok-fondo: #e7f6ef; --alerta: #b54708; --alerta-fondo: #fff4e5;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--fondo); color: var(--texto);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 18px; line-height: 1.45;
+  }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 28px; color: #c9d4de; font-size: 16px; }
+  header strong { color: #fff; font-size: 18px; }
+  main { width: min(1100px, calc(100% - 32px)); margin: 8px auto 40px; background: var(--tarjeta); border-radius: 28px; padding: 40px 44px; }
+  h1 { font-size: clamp(30px, 4vw, 42px); line-height: 1.12; margin: 0 0 10px; letter-spacing: -.015em; text-wrap: balance; }
+  h2 { font-size: 24px; margin: 0 0 14px; }
+  p { margin: 0 0 14px; }
+  .suave { color: var(--suave); }
+  .probar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: start; }
+  label { display: block; font-weight: 600; margin: 20px 0 6px; }
+  .fila { display: flex; gap: 10px; }
+  input { flex: 1; min-width: 0; font: inherit; padding: 13px 14px; border: 1px solid #b9c4ce; border-radius: 12px; color: var(--texto); background: #fff; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 12px; cursor: pointer; }
+  .principal { width: 100%; margin-top: 14px; padding: 15px; color: #fff; background: var(--acento); }
+  .principal:hover { background: #1a5fca; }
+  .principal:disabled { background: #8fa3b8; cursor: default; }
+  #dictar { padding: 0 16px; background: #e9eff6; color: var(--texto); }
+  #dictar.oyendo { background: #b42318; color: #fff; }
+  .ejemplos { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+  .ejemplos button { font-weight: 500; font-size: 15px; padding: 7px 12px; background: #eef3f8; color: var(--texto); border-radius: 999px; }
+  .ejemplos button:hover { background: #dfe8f1; }
+  :focus-visible { outline: 3px solid #8ab8ff; outline-offset: 2px; }
+  .aviso { margin: 18px 0 0; padding: 12px 14px; border-radius: 10px; font-size: 16px; color: var(--alerta); background: var(--alerta-fondo); }
+  .resultado { border: 1px solid var(--linea); border-radius: 20px; padding: 24px; min-height: 430px; display: flex; flex-direction: column; justify-content: center; text-align: center; }
+  #qr { width: min(100%, 290px); aspect-ratio: 1; margin: 0 auto 10px; display: block; }
+  .renglones { list-style: none; margin: 0 0 12px; padding: 0; text-align: left; font-size: 17px; }
+  .renglones li { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; border-bottom: 1px solid var(--linea); }
+  .renglones span:last-child, .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .renglones .total { font-weight: 700; }
+  .cobro { font-size: 20px; font-weight: 700; margin: 0 0 4px; }
+  .pagado { background: var(--ok-fondo); border-color: transparent; }
+  .pagado h2 { color: var(--ok); font-size: 46px; line-height: 1.1; margin: 0 0 10px; }
+  section + section { margin-top: 44px; padding-top: 36px; border-top: 1px solid var(--linea); }
+  .flujo { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px; counter-reset: paso; }
+  .flujo li { counter-increment: paso; font-size: 16px; color: var(--suave); }
+  .flujo li::before { content: counter(paso); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--acento); color: #fff; font-weight: 700; margin-bottom: 10px; }
+  .flujo b { display: block; color: var(--texto); font-size: 17px; }
+  .dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; }
+  .dos ul { margin: 0; padding-left: 20px; } .dos li { margin-bottom: 8px; }
+  @media (max-width: 820px) {
+    main { padding: 28px 22px; } .probar, .dos { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+    .flujo { grid-template-columns: minmax(0, 1fr); gap: 16px; } .flujo li { display: grid; grid-template-columns: 34px 1fr; column-gap: 14px; }
+    .flujo li::before { grid-row: 1 / span 2; margin: 0; } .resultado { min-height: 0; } header { padding: 14px 20px; } #lema { display: none; }
+  }
+</style>
+</head>
+<body>
+<header><strong>🔊 Caja de voz</strong><span id="lema">Hackatón México 2026</span></header>
+<main>
+  <section class="probar">
+    <div>
+      <h1>Di qué vendiste y aparece el cobro</h1>
+      <p class="suave">Caja de voz es una caja para negocios pequeños. El cajero le dice a Alexa qué cobrar y en la pantalla sale un QR de CoDi, sin comisión por transacción. Aquí la pruebas <b>sin Alexa</b>: escribe el pedido como si lo dijeras.</p>
+      <form id="forma">
+        <label for="texto">¿Qué cobramos?</label>
+        <div class="fila">
+          <input id="texto" maxlength="120" required autocomplete="off" value="Cobra un café latte y una concha">
+          <button id="dictar" type="button" hidden>Dictar</button>
+        </div>
+        <div class="ejemplos" id="ejemplos"></div>
+        <button id="generar" class="principal" type="submit">Generar QR de $1</button>
+      </form>
+      <p id="error" class="aviso" role="alert" hidden></p>
+      <p class="aviso"><b>El QR es real y siempre cobra $1</b>, aunque el pedido sume más. Pagarlo es opcional: el peso llega al equipo del proyecto y no se devuelve.</p>
+    </div>
+    <div id="resultado" class="resultado" aria-live="polite">
+      <div id="v-vacio" class="suave"><p>Aquí aparecerá el QR.</p><p>Para pagarlo necesitas CoDi activo. Abre esta página en una computadora y escanea con el celular.</p></div>
+      <div id="v-qr" hidden>
+        <ul class="renglones" id="renglones"></ul>
+        <img id="qr" alt="Código QR de CoDi para pagar 1 peso">
+        <p class="cobro">En esta demo pagas <span id="monto"></span></p>
+        <p class="suave">Escanéalo desde la sección <b>CoDi</b> de tu app bancaria, no con la cámara.<br><span id="folio"></span> · <span id="cuenta" class="num"></span></p>
+      </div>
+      <div id="v-pagado" hidden><h2 id="pag-titulo">¡Pagado!</h2><p class="cobro" id="pag-monto"></p><p class="suave" id="pag-detalle"></p><p>Pey le avisó a la caja y la página cambió sola. En el negocio, esto mismo sale en la pantalla del mostrador.</p></div>
+      <div id="v-expirado" hidden><h2>El QR venció</h2><p class="suave">Genera otro para volver a probar.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Qué pasa en cada cobro</h2>
+    <ol class="flujo">
+      <li><b>Pedido</b>El cajero lo dice a Alexa. Aquí lo escribes tú.</li>
+      <li><b>Precio</b>La caja busca cada producto en la lista del negocio y suma.</li>
+      <li><b>Cobro</b>La API de Pey crea el cobro CoDi y la caja dibuja el QR.</li>
+      <li><b>Pago</b>El cliente paga desde su banco.</li>
+      <li><b>Aviso</b>Pey manda un aviso firmado y aparece «¡Pagado!».</li>
+    </ol>
+  </section>
+
+  <section class="dos">
+    <div>
+      <h2>Con Alexa, en el negocio</h2>
+      <ul>
+        <li>El cajero dice: «Alexa, dile a mi cajero que cobre un café latte y una concha».</li>
+        <li>Alexa repite los precios y pide un código secreto antes de cobrar.</li>
+        <li>También cobra por monto: «cobra 50 pesos a Juan».</li>
+        <li>El negocio sube sus productos y precios en un Excel.</li>
+      </ul>
+      <p class="suave" style="margin-top:12px">Alexa solo obedece a la cuenta del dueño; por eso esa parte se muestra en el video.</p>
+    </div>
+    <div>
+      <h2>Privacidad y límites de esta demo</h2>
+      <ul>
+        <li>No pedimos nombre, teléfono, correo ni datos del banco.</li>
+        <li>Guardamos el folio, la fecha, el monto y los identificadores del pago. Lo que escribes no se guarda.</li>
+        <li>Usamos tu dirección IP para limitar los intentos; puede quedar en los registros técnicos del servidor.</li>
+        <li>Si dictas, tu navegador convierte la voz en texto y puede enviarla a su proveedor. Aquí solo llega el texto.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const pesos = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
+  const fecha = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" });
+  let cobro = null, desfase = 0, ultimaConsulta = 0, consultando = false;
+
+  const VISTAS = ["v-vacio", "v-qr", "v-pagado", "v-expirado"];
+  function mostrar(id) {
+    VISTAS.forEach((v) => { $(v).hidden = v !== id; });
+    $("resultado").classList.toggle("pagado", id === "v-pagado");
+  }
+  function error(texto) { $("error").hidden = !texto; $("error").textContent = texto || ""; }
+  function renglon(izq, der, clase) {
+    const li = document.createElement("li");
+    if (clase) li.className = clase;
+    [izq, der].forEach((t) => { const s = document.createElement("span"); s.textContent = t; li.append(s); });
+    return li;
+  }
+
+  // ---------- ejemplos ----------
+  function ejemplos(frases) {
+    $("ejemplos").replaceChildren(...frases.map((f) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = f;
+      b.addEventListener("click", () => { $("texto").value = f; $("texto").focus(); });
+      return b;
+    }));
+  }
+  fetch("/productos").then((r) => r.json()).then((lista) => {
+    const n = lista.map((p) => p.nombre.toLowerCase());
+    if (n.length > 1 && !n.includes("café latte")) $("texto").value = `Cobra 1 ${n[0]} y 1 ${n[1]}`;
+    ejemplos([...n.slice(0, 8).map((p) => `1 ${p}`), "50 pesos"]);
+  }).catch(() => {});
+
+  // ---------- pedir el cobro ----------
+  $("forma").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    error(""); $("generar").disabled = true; $("generar").textContent = "Generando…";
+    try {
+      const r = await fetch("/demo/cobros", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto: $("texto").value }),
+      });
+      const d = await r.json();
+      if (r.ok) {
+        cobro = d.cobro; desfase = d.ahora - Math.floor(Date.now() / 1000); ultimaConsulta = Date.now();
+        $("renglones").replaceChildren(
+          ...d.pedido.map((p) => renglon(`${p.cantidad} x ${p.nombre}`, pesos.format(Number(p.precio) * p.cantidad))),
+          renglon("Total del pedido", pesos.format(Number(d.total)), "total"),
+        );
+        $("qr").src = cobro.qr_url;
+        $("monto").textContent = pesos.format(Number(cobro.monto));
+        $("folio").textContent = `Folio ${cobro.folio}${d.modo === "real" ? "" : " · QR simulado, no se puede pagar"}`;
+        pintar();
+        if (innerWidth <= 820) $("resultado").scrollIntoView({ behavior: "smooth" });
+      } else error(typeof d.detail === "string" ? d.detail : "No entendí el pedido. Prueba con uno de los ejemplos.");
+    } catch { error("No hay conexión con la caja. Intenta otra vez en un minuto."); }
+    $("generar").disabled = false; $("generar").textContent = "Generar QR de $1";
+  });
+
+  // ---------- estado del cobro ----------
+  function pintar() {
+    const quedan = cobro.expira_en - (Math.floor(Date.now() / 1000) + desfase);
+    if (cobro.estado === "pagado" || cobro.estado === "pago_incompleto") {
+      $("pag-titulo").textContent = cobro.estado === "pagado" ? "¡Pagado!" : "Pago incompleto";
+      $("pag-monto").textContent = pesos.format(Number(cobro.monto_pagado));
+      $("pag-detalle").textContent = `Folio ${cobro.folio} · ${fecha.format(new Date(cobro.pagado_en * 1000))}`;
+      return mostrar("v-pagado");
+    }
+    if (cobro.estado === "expirado" || quedan <= 0) return mostrar("v-expirado");
+    $("cuenta").textContent = `vence en ${Math.floor(quedan / 60)}:${String(quedan % 60).padStart(2, "0")}`;
+    mostrar("v-qr");
+  }
+  setInterval(async () => {
+    if (!cobro || cobro.estado !== "pendiente") return;
+    pintar();
+    if (consultando || Date.now() - ultimaConsulta < 3000) return;
+    consultando = true; ultimaConsulta = Date.now();
+    const folio = cobro.folio;
+    try {
+      const r = await fetch(`/cobros/${folio}`);
+      if (r.ok && cobro.folio === folio) { cobro = await r.json(); pintar(); }
+    } catch { /* se intenta otra vez en 3 segundos */ }
+    consultando = false;
+  }, 1000);
+
+  // ---------- dictado (solo si el navegador lo tiene) ----------
+  const Dictado = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (Dictado) {
+    const oido = new Dictado();
+    oido.lang = "es-MX"; oido.interimResults = false;
+    $("dictar").hidden = false;
+    const oyendo = (si) => { $("dictar").classList.toggle("oyendo", si); $("dictar").textContent = si ? "Escuchando…" : "Dictar"; };
+    $("dictar").addEventListener("click", () => { error(""); try { oido.start(); oyendo(true); } catch { oido.stop(); } });
+    oido.onresult = (e) => { $("texto").value = e.results[0][0].transcript.slice(0, 120); };
+    oido.onerror = (e) => { if (e.error !== "aborted") error("No pude escucharte. Revisa el permiso del micrófono o escribe el pedido."); };
+    oido.onend = () => oyendo(false);
+  }
+})();
+</script>
+</body>
+</html>

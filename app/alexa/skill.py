@@ -14,7 +14,6 @@ Los handlers del SDK son síncronos y corren en un hilo aparte; para crear el co
 
 import hmac
 import logging
-import re
 import threading
 from collections import deque
 from decimal import Decimal, InvalidOperation
@@ -30,8 +29,9 @@ from ask_sdk_model.er.dynamic import Entity, EntityListItem, EntityValueAndSynon
 from ask_sdk_webservice_support.verifier import AbstractVerifier
 from ask_sdk_webservice_support.webservice_handler import WebserviceSkillHandler
 
-from .. import catalogo, tiempo
+from .. import catalogo, pedidos, tiempo
 from ..esquemas import CobroEntrada
+from ..pedidos import NUMEROS, ErrorPedido, entender, separar_cantidad, separar_productos
 from ..servicio import Contexto, ErrorCobro, a_pesos, crear_cobro, estado_efectivo, ultimo_cobro
 from .codigo import PATRON_CODIGO, verificar_codigo
 
@@ -40,9 +40,7 @@ log = logging.getLogger(__name__)
 FALLOS_POR_SESION = 2
 EJEMPLO = "Di, por ejemplo: cobra doscientos pesos a Juan."
 EJEMPLO_PRODUCTO = "Dime qué producto cobro."
-MAX_CANTIDAD = 50
 MAX_ENTIDADES = 100  # límite de Alexa para entidades dinámicas
-NUMEROS = {"un": 1, "una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10}
 FRASES_ESTADO = {
     "pendiente": "está pendiente de pago",
     "pagado": "ya está pagado",
@@ -118,49 +116,6 @@ def _valor(handler_input: HandlerInput, slot: str) -> str:
     """Lo que Alexa oyó en ese hueco; vacío si no lo entendió (Alexa manda "?")."""
     valor = (get_slot_value(handler_input, slot) or "").strip()
     return "" if valor == "?" else valor
-
-
-def separar_cantidad(cantidad: str, producto: str) -> tuple[int | None, str]:
-    """Junta el hueco {cantidad} con un posible número al inicio de {producto} ("dos conchas").
-    Devuelve (None, producto) si la cantidad no se puede usar."""
-    producto = re.sub(r"\s+(al|para el|a el) cliente$", "", producto.strip(), flags=re.IGNORECASE)
-    primera, _, resto = producto.partition(" ")
-    if not cantidad and resto and (primera.lower() in NUMEROS or re.fullmatch(r"[0-9]{1,3}", primera)):
-        cantidad, producto = str(NUMEROS.get(primera.lower(), primera)), resto
-    if not cantidad:
-        return 1, producto
-    if not re.fullmatch(r"[0-9]{1,3}", cantidad) or not 1 <= int(cantidad) <= MAX_CANTIDAD:
-        return None, producto
-    return int(cantidad), producto
-
-
-_NUMERO = r"(?:" + "|".join(NUMEROS) + r"|[0-9]{1,3})"
-_ENTRE_PRODUCTOS = re.compile(rf"\s*,\s*(?:y\s+)?|\s+(?:y|más)\s+|\s+(?={_NUMERO}\s)", re.IGNORECASE)
-
-
-def separar_productos(lista: list[catalogo.Renglon], dicho: str) -> list[str]:
-    """«café latte y un sándwich de pavo» -> dos productos. Si un producto de la lista lleva
-    "y" o un número en el nombre («sándwich de jamón y queso»), no se parte."""
-    cortes = [(0, 0)] + [m.span() for m in _ENTRE_PRODUCTOS.finditer(dicho)] + [(len(dicho), len(dicho))]
-    productos, i = [], 0
-    while i < len(cortes) - 1:
-        for j in range(len(cortes) - 1, i, -1):  # primero el trozo más largo que sea un solo producto
-            trozo = dicho[cortes[i][1] : cortes[j][0]].strip()
-            if j == i + 1 or catalogo.contiene(lista, separar_cantidad("", trozo)[1]):
-                break
-        if trozo:
-            productos.append(trozo)
-        i = j
-    return productos
-
-
-def resumir_pedido(productos: list[tuple[str, int]]) -> str:
-    """El concepto del cobro, en los 40 caracteres que permite Pey."""
-    partes = [f"{piezas} x {nombre}" for nombre, piezas in productos]
-    completo = ", ".join(partes)
-    if len(completo) <= 40 or len(partes) == 1:
-        return completo[:40].strip()
-    return f"{partes[0][:32].strip()} y {len(partes) - 1} más"
 
 
 def _entidades_dinamicas(productos: list[catalogo.Renglon]) -> DynamicEntitiesDirective:
@@ -281,10 +236,6 @@ class CobrarUnPeso(_Base):
         )
 
 
-class ErrorPedido(Exception):
-    """El pedido no se puede cobrar; el mensaje es lo que dice Alexa."""
-
-
 class _ConProductos(_Base):
     """Lo común entre pedir productos y agregarlos a un pedido que espera código."""
 
@@ -303,39 +254,22 @@ class _ConProductos(_Base):
             dichos += [("", trozo) for trozo in trozos[1:]]
         log.info("Alexa: pedido de productos %s", dichos)
 
-        pedido = []
-        for cantidad, dicho in dichos:
-            piezas, dicho = separar_cantidad(cantidad, dicho)
-            if piezas is None:
-                raise ErrorPedido(f"Puedo cobrar de 1 a {MAX_CANTIDAD} piezas de cada producto.")
-            if not dicho:
-                raise ErrorPedido("No escuché el producto.")
-            encontrados = catalogo.buscar(lista, dicho)
-            if not encontrados:
-                raise ErrorPedido(f"No tengo {escape(dicho)} en la lista de productos.")
-            if len(encontrados) > 1:
-                opciones = [escape(r.nombre) for r in encontrados[:4]]
-                raise ErrorPedido(f"Tengo {', '.join(opciones[:-1])} y {opciones[-1]}. Dime el nombre completo.")
-            pedido.append((encontrados[0], piezas))
-        return pedido
+        return entender(lista, dichos)
 
     def cobrar_pedido(self, handler_input: HandlerInput, pedido: list[tuple[catalogo.Renglon, int]], cliente: str):
-        juntos: dict[str, tuple[catalogo.Renglon, int]] = {}
-        for renglon, piezas in pedido:  # "una concha y una concha" son dos conchas
-            juntos[renglon.nombre] = (renglon, piezas + juntos.get(renglon.nombre, (renglon, 0))[1])
         detalle = ""
-        for renglon, piezas in juntos.values():
+        for renglon, piezas in pedido:
             if piezas == 1:
                 detalle += f"{escape(renglon.nombre)}, {decir_monto(renglon.precio)}. "
             else:
                 detalle += f"{piezas} de {escape(renglon.nombre)}, a {decir_monto(renglon.precio)} cada uno. "
-        total = sum((r.precio * n for r, n in juntos.values()), Decimal(0))
+        total = pedidos.total(pedido)
         if total > self.maximo:
             detalle += f"Son {decir_monto(total)}. "
-        respuesta = self.pedir_codigo(handler_input, total, cliente, resumir_pedido([(r.nombre, n) for r, n in juntos.values()]), detalle)
+        respuesta = self.pedir_codigo(handler_input, total, cliente, pedidos.resumir(pedido), detalle)
         pendiente = handler_input.attributes_manager.session_attributes.get("pendiente")
         if pendiente:  # para poder agregarle más productos antes del código
-            pendiente["productos"] = [[r.nombre, n] for r, n in juntos.values()]
+            pendiente["productos"] = [[r.nombre, n] for r, n in pedido]
         return respuesta
 
 
@@ -357,7 +291,7 @@ class CobrarProducto(_ConProductos):
         try:
             pedido = self.leer_pedido(handler_input, catalogo.listar(self.ctx.sesiones))
         except ErrorPedido as exc:
-            return handler_input.response_builder.speak(f"{exc} Pídeme el cobro otra vez.").ask(EJEMPLO_PRODUCTO).response
+            return handler_input.response_builder.speak(f"{escape(str(exc))} Pídeme el cobro otra vez.").ask(EJEMPLO_PRODUCTO).response
         return self.cobrar_pedido(handler_input, pedido, cliente)
 
 
@@ -382,9 +316,11 @@ class AgregarProducto(_ConProductos):
             nuevos = self.leer_pedido(handler_input, lista)
         except ErrorPedido as exc:
             sigue = f" Tu pedido sigue en {decir_monto(Decimal(pendiente['monto']))}. Dime tu código o agrega otro producto." if pendiente else ""
-            return handler_input.response_builder.speak(f"{exc}{sigue}").ask(EJEMPLO_PRODUCTO).response
-        pedido = [(precios[nombre], int(piezas)) for nombre, piezas in anteriores] + nuevos
-        return self.cobrar_pedido(handler_input, pedido, pendiente.get("cliente", ""))
+            return handler_input.response_builder.speak(f"{escape(str(exc))}{sigue}").ask(EJEMPLO_PRODUCTO).response
+        pedido = {nombre: (precios[nombre], int(piezas)) for nombre, piezas in anteriores}
+        for renglon, piezas in nuevos:
+            pedidos.sumar(pedido, renglon, piezas)
+        return self.cobrar_pedido(handler_input, list(pedido.values()), pendiente.get("cliente", ""))
 
 
 class Codigo(_Base):

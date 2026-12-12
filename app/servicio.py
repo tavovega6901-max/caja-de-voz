@@ -27,6 +27,9 @@ log = logging.getLogger(__name__)
 ALFABETO_FOLIO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # sin 0/O ni 1/I/L para leerlo en voz alta
 TIPOS_PAGO = {"codi.qr.payment_received": "qr", "codi.pn.payment_received": "push"}
 ESTADOS_PAGADOS = {"pagado", "pago_incompleto"}
+PREFIJO_CAJA = "CV-"
+PREFIJO_DEMO = "DM-"  # cobros de /demo: no salen en la pantalla del negocio ni en Alexa
+DATOS_UTILES_EVENTO = ("type", "transactionId", "codiQrId", "amount", "datePaid", "numRef")
 
 
 @dataclass
@@ -59,6 +62,11 @@ def enmascarar_telefono(telefono: str | None) -> str | None:
     return f"******{telefono[-4:]}" if telefono else None
 
 
+def enmascarar_id(valor: str | None) -> str | None:
+    """La pantalla es pública: con la clave de rastreo completa se puede consultar el SPEI en Banxico."""
+    return f"••••{valor[-4:]}" if valor else None
+
+
 def estado_efectivo(cobro: Cobro, ahora: int | None = None) -> str:
     ahora = tiempo.ahora() if ahora is None else ahora
     if cobro.estado == "pendiente" and ahora >= cobro.expira_en:
@@ -79,10 +87,9 @@ def a_salida(cobro: Cobro) -> dict[str, Any]:
         expira_en=cobro.expira_en,
         pagado_en=cobro.pagado_en,
         monto_pagado=str(a_pesos(cobro.monto_pagado_centavos)) if cobro.monto_pagado_centavos is not None else None,
-        clave_rastreo=cobro.clave_rastreo,
-        transaccion=cobro.pey_transaction_id,
+        clave_rastreo=enmascarar_id(cobro.clave_rastreo),
+        transaccion=enmascarar_id(cobro.pey_transaction_id),
         qr_url=f"/cobros/{cobro.folio}/qr.svg" if cobro.canal == "qr" and cobro.qr_string else None,
-        error=cobro.error,
     ).model_dump()
 
 
@@ -95,9 +102,9 @@ def mensaje_pantalla(ctx: Contexto, evento: str, cobro: Cobro | None) -> dict[st
     }
 
 
-def _nuevo_folio(sesion) -> str:
+def _nuevo_folio(sesion, prefijo: str) -> str:
     while True:
-        folio = "CV-" + "".join(secrets.choice(ALFABETO_FOLIO) for _ in range(6))
+        folio = prefijo + "".join(secrets.choice(ALFABETO_FOLIO) for _ in range(6))
         if sesion.scalar(select(Cobro.id).where(Cobro.folio == folio)) is None:
             return folio
 
@@ -110,13 +117,16 @@ def buscar_por_folio(ctx: Contexto, folio: str) -> Cobro | None:
 def ultimo_cobro_visible(ctx: Contexto) -> Cobro | None:
     with ctx.sesiones() as s:
         return s.scalar(
-            select(Cobro).where(Cobro.estado.in_(["pendiente", *ESTADOS_PAGADOS])).order_by(Cobro.id.desc()).limit(1)
+            select(Cobro)
+            .where(Cobro.estado.in_(["pendiente", *ESTADOS_PAGADOS]), Cobro.folio.like(f"{PREFIJO_CAJA}%"))
+            .order_by(Cobro.id.desc())
+            .limit(1)
         )
 
 
 def ultimo_cobro(ctx: Contexto, cliente: str | None = None) -> Cobro | None:
     """El cobro más reciente (opcionalmente de un cliente), para EstadoIntent."""
-    consulta = select(Cobro).where(Cobro.estado != "creando")
+    consulta = select(Cobro).where(Cobro.estado != "creando", Cobro.folio.like(f"{PREFIJO_CAJA}%"))
     if cliente:
         consulta = consulta.where(func.lower(Cobro.cliente) == cliente.strip().lower())
     with ctx.sesiones() as s:
@@ -126,13 +136,13 @@ def ultimo_cobro(ctx: Contexto, cliente: str | None = None) -> Cobro | None:
 # ---------- crear cobro ----------
 
 
-async def crear_cobro(ctx: Contexto, entrada: CobroEntrada) -> Cobro:
+async def crear_cobro(ctx: Contexto, entrada: CobroEntrada, prefijo: str = PREFIJO_CAJA) -> Cobro:
     ahora = tiempo.ahora()
     expiracion = ctx.settings.cobro_expiracion_segundos
 
     # 1) Se guarda ANTES de llamar a Pey: si Pey falla, queda rastro del intento.
     with ctx.sesiones() as s:
-        folio = _nuevo_folio(s)
+        folio = _nuevo_folio(s, prefijo)
         cobro = Cobro(
             folio=folio,
             monto_centavos=a_centavos(entrada.monto),
@@ -181,8 +191,9 @@ async def crear_cobro(ctx: Contexto, entrada: CobroEntrada) -> Cobro:
     cobro = _actualizar(ctx, cobro.id, **cambios)
     log.info("Cobro %s creado: $%s por %s a %s", cobro.folio, monto, cobro.canal, cobro.cliente)
 
-    # 3) Se avisa a las pantallas.
-    await ctx.hub.difundir(mensaje_pantalla(ctx, "cobro_creado", cobro))
+    # 3) Se avisa a las pantallas del negocio.
+    if prefijo == PREFIJO_CAJA:
+        await ctx.hub.difundir(mensaje_pantalla(ctx, "cobro_creado", cobro))
     return cobro
 
 
@@ -209,12 +220,9 @@ class ErrorTransitorio(Exception):
 
 
 def _sin_datos_bancarios(evento: dict[str, Any]) -> dict[str, Any]:
-    """Copia del evento sin la CLABE que Pey incluye en metadata (no la guardamos)."""
-    copia = json.loads(json.dumps(evento))
-    metadata = copia.get("metadata")
-    if isinstance(metadata, dict):
-        metadata.pop("clabe", None)
-    return copia
+    """Solo lo necesario para rastrear un problema. Pey manda CLABE y otros datos del pago en
+    metadata: no se guardan, ni los que conocemos ni los que agregue después."""
+    return {k: evento[k] for k in DATOS_UTILES_EVENTO if isinstance(evento.get(k), (str, int, float))}
 
 
 async def recibir_webhook(ctx: Contexto, cuerpo: bytes, headers: Mapping[str, str]) -> RespuestaWebhook:
@@ -260,7 +268,7 @@ async def recibir_webhook(ctx: Contexto, cuerpo: bytes, headers: Mapping[str, st
         registro.resultado = resultado
         s.commit()
 
-    if resultado in ESTADOS_PAGADOS and cobro is not None:
+    if resultado in ESTADOS_PAGADOS and cobro is not None and cobro.folio.startswith(PREFIJO_CAJA):
         await ctx.hub.difundir(mensaje_pantalla(ctx, "cobro_pagado", cobro))
     return RespuestaWebhook(200, {"resultado": resultado, "folio": cobro.folio if cobro else None})
 

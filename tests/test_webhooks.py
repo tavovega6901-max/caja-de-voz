@@ -103,6 +103,7 @@ def test_no_se_guarda_la_clabe(cliente, crear):
     cuerpo, _ = _webhook_de(cliente, cobro)
     evento = json.loads(cuerpo)
     evento["metadata"]["clabe"] = "000000000000000000"  # Pey la manda; nosotros no la guardamos
+    evento["metadata"]["payerName"] = evento["payer"] = "PERSONA INVENTADA"  # ni nada que no conozcamos
     cuerpo = json.dumps(evento).encode()
     momento = datetime.now(tz=timezone.utc)
     headers = {
@@ -113,7 +114,7 @@ def test_no_se_guarda_la_clabe(cliente, crear):
     assert cliente.post("/webhooks/pey", content=cuerpo, headers=headers).json()["resultado"] == "pagado"
     with cliente.app.state.ctx.sesiones() as s:
         guardado = s.scalars(select(EventoWebhook)).one().payload
-    assert "clabe" not in guardado
+    assert "clabe" not in guardado and "INVENTADA" not in guardado and "trackingKey" not in guardado
 
 
 def test_simulador_requiere_token(cliente, crear):
@@ -145,4 +146,4 @@ def test_webhook_como_el_ejemplo_de_pey_sin_metadata(cliente, crear):
     r = cliente.post("/webhooks/pey", content=cuerpo, headers=headers)
     assert r.json() == {"resultado": "pagado", "folio": cobro["folio"]}
     pagado = cliente.get(f"/cobros/{cobro['folio']}").json()
-    assert pagado["monto_pagado"] == "150.00" and pagado["transaccion"] == "01HXYZTXN1234567890RSTUVWX"
+    assert pagado["monto_pagado"] == "150.00" and pagado["transaccion"] == "••••UVWX"
